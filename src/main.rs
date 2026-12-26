@@ -1,0 +1,1469 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use eframe::egui::{
+    self, Align, Align2, Button, Color32, ColorImage, DragValue, FontId, Frame, Layout, Panel,
+    Pos2, Rect, RichText, Sense, Slider, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui,
+    Vec2, pos2, vec2,
+};
+use image::{ImageReader, Limits, RgbaImage};
+use mockupcraft::{
+    CARTON_PRESETS, Dieline, EditHistory, Layer, MaterialPreset, Project, Studio, TEMPLATES,
+    solid_cuboid_stl,
+};
+mod i18n;
+use i18n::{Language, face_name, tr};
+use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+const ACCENT: Color32 = Color32::from_rgb(255, 155, 86);
+const INK: Color32 = Color32::from_rgb(26, 30, 32);
+const PANEL: Color32 = Color32::from_rgb(35, 40, 43);
+const MUTED: Color32 = Color32::from_rgb(177, 186, 190);
+const OUTPUT: u32 = 2048;
+const PREVIEW_RENDER: u32 = 512;
+const ART_PANEL_WIDTH: f32 = 266.;
+const STUDIO_PANEL_WIDTH: f32 = 245.;
+const PANEL_MARGIN: f32 = 18.;
+
+#[derive(Clone, Copy)]
+enum DielineFormat {
+    Svg,
+    Dxf,
+    Pdf,
+}
+
+fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1260., 840.])
+            .with_min_inner_size([970., 630.]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "MockupCraft",
+        options,
+        Box::new(|cc| {
+            let mut visuals = egui::Visuals::dark();
+            visuals.panel_fill = PANEL;
+            visuals.selection.bg_fill = Color32::from_rgb(138, 74, 36);
+            visuals.widgets.active.bg_fill = ACCENT;
+            visuals.override_text_color = Some(Color32::from_rgb(238, 241, 241));
+            cc.egui_ctx.set_theme(egui::Theme::Dark);
+            cc.egui_ctx.all_styles_mut(|style| {
+                style.visuals = visuals.clone();
+                style.spacing.item_spacing = vec2(8., 9.);
+                style.spacing.interact_size.y = 26.;
+                style.spacing.slider_width = 118.;
+            });
+            Ok(Box::new(App::new()))
+        }),
+    )
+}
+
+struct App {
+    scene: Studio,
+    active: usize,
+    preview: Option<TextureHandle>,
+    flat: Vec<TextureHandle>,
+    backdrop: [u8; 3],
+    status: String,
+    export: Option<mpsc::Receiver<Result<String, String>>>,
+    project: Project,
+    project_path: Option<PathBuf>,
+    variant_name: String,
+    dirty: bool,
+    recovery_pending: Option<Instant>,
+    recovery_active: bool,
+    suppress_dirty_frame: bool,
+    history: EditHistory<Studio>,
+    undo_in_frame: bool,
+    language: Language,
+    template_open: bool,
+    template_brand: String,
+    template_product: String,
+    template_previews: HashMap<usize, TextureHandle>,
+}
+
+fn section(ui: &mut Ui, language: Language, label: &str) {
+    ui.add_space(3.);
+    localized_horizontal(ui, language, |ui| {
+        ui.label(RichText::new(label).size(12.).strong().color(MUTED));
+    });
+}
+
+fn localized_horizontal<R>(
+    ui: &mut Ui,
+    language: Language,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) {
+    if language.rtl() {
+        let size = vec2(
+            ui.available_size_before_wrap().x,
+            ui.spacing().interact_size.y,
+        );
+        ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), add_contents);
+    } else {
+        ui.horizontal(add_contents);
+    }
+}
+
+fn fixed_panel(ui: &mut Ui, rect: Rect, id_salt: &str, add_contents: impl FnOnce(&mut Ui)) {
+    ui.painter().rect_filled(rect, 0, PANEL);
+    let inner = rect.shrink2(Vec2::splat(PANEL_MARGIN));
+    let mut panel_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(id_salt)
+            .max_rect(inner)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    panel_ui.shrink_clip_rect(inner);
+    egui::ScrollArea::vertical().show(&mut panel_ui, add_contents);
+}
+
+fn image_texture(ui: &Ui, img: &RgbaImage) -> TextureHandle {
+    let pixels = ColorImage::from_rgba_unmultiplied(
+        [img.width() as usize, img.height() as usize],
+        img.as_raw(),
+    );
+    ui.ctx()
+        .load_texture("Carton", pixels, TextureOptions::LINEAR)
+}
+
+fn load_art(path: &Path) -> Result<RgbaImage, String> {
+    let mut reader = ImageReader::open(path)
+        .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    reader
+        .decode()
+        .map(|image| image.into_rgba8())
+        .map_err(|_| "Cannot read artwork. Use PNG or JPEG up to 8192 px per side.".into())
+}
+
+fn mockupcraft_dir() -> PathBuf {
+    let root = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| std::env::temp_dir());
+    root.join("MockupCraft")
+}
+
+fn recovery_file() -> PathBuf {
+    mockupcraft_dir().join("recovery.mcproj")
+}
+
+fn language_file() -> PathBuf {
+    mockupcraft_dir().join("language.txt")
+}
+
+fn load_language() -> Language {
+    match std::fs::read_to_string(language_file()).as_deref() {
+        Ok("ar") => Language::Arabic,
+        _ => Language::English,
+    }
+}
+
+fn save_language(language: Language) {
+    let _ = std::fs::create_dir_all(mockupcraft_dir());
+    let code = match language {
+        Language::English => "en",
+        Language::Arabic => "ar",
+    };
+    let _ = std::fs::write(language_file(), code);
+}
+
+impl App {
+    fn new() -> Self {
+        let recovered = recovery_file()
+            .exists()
+            .then(|| Project::load(&recovery_file()).ok())
+            .flatten();
+        let recovered_work = recovered.is_some();
+        let language = load_language();
+        let (project, status) = if let Some(project) = recovered {
+            (project, tr(language, "Recovered autosaved work").to_owned())
+        } else {
+            (
+                Project::from_scene(Studio::sample(), 0),
+                tr(language, "Sample carton   /   Sora Coffee").to_owned(),
+            )
+        };
+        let scene = project.current_scene();
+        let backdrop = scene.background.unwrap_or([239, 236, 228]);
+        let active = project.active_face();
+        let variant_name = project.current_name().to_owned();
+        Self {
+            scene,
+            active,
+            preview: None,
+            flat: vec![],
+            backdrop,
+            status,
+            export: None,
+            project,
+            project_path: None,
+            variant_name,
+            dirty: recovered_work,
+            recovery_pending: None,
+            recovery_active: recovered_work,
+            suppress_dirty_frame: false,
+            history: EditHistory::default(),
+            undo_in_frame: false,
+            language,
+            template_open: false,
+            template_brand: String::new(),
+            template_product: String::new(),
+            template_previews: HashMap::new(),
+        }
+    }
+    fn set_language(&mut self, language: Language) {
+        if self.language != language {
+            self.language = language;
+            save_language(language);
+        }
+    }
+
+    fn sync_project(&mut self) {
+        let name = self.variant_name.trim();
+        if !name.is_empty() {
+            self.project.rename_current(name.to_owned());
+        }
+        self.project
+            .replace_current_scene(self.scene.clone(), self.active);
+    }
+
+    fn adopt_project(&mut self, project: Project, path: Option<PathBuf>, status: String) {
+        self.project = project;
+        self.scene = self.project.current_scene();
+        self.active = self.project.active_face();
+        self.variant_name = self.project.current_name().to_owned();
+        self.backdrop = self.scene.background.unwrap_or(self.backdrop);
+        self.project_path = path;
+        self.preview = None;
+        self.flat.clear();
+        self.history.clear();
+        self.recovery_pending = None;
+        self.recovery_active = false;
+        self.dirty = false;
+        self.suppress_dirty_frame = true;
+        self.status = status;
+    }
+
+    fn save_project(&mut self, save_as: bool) -> bool {
+        self.sync_project();
+        let mut path = if !save_as && let Some(path) = &self.project_path {
+            path.clone()
+        } else {
+            let Some(path) = FileDialog::new()
+                .add_filter("MockupCraft project", &["mcproj"])
+                .set_file_name("carton.mcproj")
+                .save_file()
+            else {
+                return false;
+            };
+            path
+        };
+        if path.extension().is_none() {
+            path.set_extension("mcproj");
+        }
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("mcproj"))
+        {
+            self.status = "Choose a .mcproj filename.".into();
+            return false;
+        }
+        match self.project.save(&path) {
+            Ok(()) => {
+                self.project_path = Some(path.clone());
+                self.dirty = false;
+                self.recovery_pending = None;
+                self.recovery_active = false;
+                let _ = std::fs::remove_file(recovery_file());
+                self.status = format!("Saved project {}", path.display());
+                true
+            }
+            Err(e) => {
+                self.status = format!("Project save failed: {e}");
+                false
+            }
+        }
+    }
+
+    fn confirm_discard(&mut self, action: &str) -> bool {
+        if !self.dirty {
+            return true;
+        }
+        let (title, description) = if self.language.rtl() {
+            let action_ar = match action {
+                "closing MockupCraft" => "إغلاق البرنامج",
+                "opening another project" => "فتح مشروع آخر",
+                "starting a new project" => "بدء مشروع جديد",
+                _ => "المتابعة",
+            };
+            (
+                "مشروع موك أب كرافت غير محفوظ".to_owned(),
+                format!("هل تحفظ المشروع الحالي قبل {action_ar}؟ اختر لا لحذف التعديلات غير المحفوظة."),
+            )
+        } else {
+            (
+                "Unsaved MockupCraft project".to_owned(),
+                format!(
+                    "Save the current project before {action}? Choose No to discard unsaved changes."
+                ),
+            )
+        };
+        let choice = MessageDialog::new()
+            .set_level(MessageLevel::Warning)
+            .set_title(title)
+            .set_description(description)
+            .set_buttons(MessageButtons::YesNoCancel)
+            .show();
+        match choice {
+            MessageDialogResult::Yes => self.save_project(false),
+            MessageDialogResult::No => true,
+            _ => false,
+        }
+    }
+
+    fn open_project(&mut self) {
+        if !self.confirm_discard("opening another project") {
+            return;
+        }
+        let Some(path) = FileDialog::new()
+            .add_filter("MockupCraft project", &["mcproj"])
+            .pick_file()
+        else {
+            return;
+        };
+        match Project::load(&path) {
+            Ok(project) => {
+                let status = format!("Opened {}", path.display());
+                self.adopt_project(project, Some(path), status);
+                self.recovery_active = false;
+                let _ = std::fs::remove_file(recovery_file());
+            }
+            Err(e) => self.status = e,
+        }
+    }
+
+    fn new_project(&mut self) {
+        if !self.confirm_discard("starting a new project") {
+            return;
+        }
+        let scene = Studio::default();
+        let project = Project::from_scene(scene, 0);
+        self.adopt_project(project, None, tr(self.language, "New blank carton").into());
+        let _ = std::fs::remove_file(recovery_file());
+        self.dirty = true;
+        self.recovery_pending = Some(Instant::now());
+    }
+
+    fn write_recovery(&mut self) {
+        let path = recovery_file();
+        if let Some(parent) = path.parent()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            return;
+        }
+        self.sync_project();
+        match self.project.save(&path) {
+            Ok(()) => self.recovery_active = true,
+            Err(error) => self.status = format!("Autosave failed: {error}"),
+        }
+    }
+
+    fn switch_variant(&mut self, index: usize) {
+        if index == self.project.current_variant() {
+            return;
+        }
+        self.sync_project();
+        if self.project.select_variant(index) {
+            self.scene = self.project.current_scene();
+            self.active = self.project.active_face();
+            self.variant_name = self.project.current_name().to_owned();
+            self.backdrop = self.scene.background.unwrap_or(self.backdrop);
+            self.preview = None;
+            self.flat.clear();
+            self.history.clear();
+            self.dirty = true;
+            self.recovery_pending = Some(Instant::now());
+            self.status = format!("Variant {}", self.project.current_name());
+        }
+    }
+
+    fn duplicate_variant(&mut self) {
+        self.sync_project();
+        let name = format!("{} copy", self.project.current_name());
+        self.project.duplicate_current(&name);
+        self.variant_name = name;
+        self.dirty = true;
+        self.recovery_pending = Some(Instant::now());
+        self.status = tr(self.language, "Duplicated variant").into();
+    }
+
+    fn import(&mut self, path: &Path) {
+        match load_art(path) {
+            Ok(img) => {
+                self.scene.place(self.active, img);
+                self.status = format!("Placed artwork on {}", face_name(self.language, self.active));
+            }
+            Err(e) => self.status = e,
+        }
+    }
+    fn export_dieline(&mut self, kind: DielineFormat) {
+        let (format, extension) = match kind {
+            DielineFormat::Svg => ("SVG", "svg"),
+            DielineFormat::Dxf => ("DXF", "dxf"),
+            DielineFormat::Pdf => ("PDF", "pdf"),
+        };
+        let Some(mut path) = FileDialog::new()
+            .add_filter(format, &[extension])
+            .set_file_name(format!("carton.{extension}"))
+            .save_file()
+        else {
+            return;
+        };
+        if path.extension().is_none() {
+            path.set_extension(extension);
+        }
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(extension))
+        {
+            self.status = format!("Choose a .{extension} filename.");
+            return;
+        }
+        let dimensions = self.scene.production_dimensions();
+        match Dieline::straight_tuck_end_with_options(
+            dimensions[0],
+            dimensions[1],
+            dimensions[2],
+            self.scene.diecut_options(),
+        ) {
+            Ok(dieline) => {
+                let bytes = match kind {
+                    DielineFormat::Svg => dieline.svg().into_bytes(),
+                    DielineFormat::Dxf => dieline.dxf().into_bytes(),
+                    DielineFormat::Pdf => dieline.pdf(),
+                };
+                match craft_atomic::atomic_write(&path, &bytes) {
+                    Ok(()) => {
+                        self.status = format!("Saved {}", path.display());
+                        if let Some(warning) = dieline.warnings.first() {
+                            self.status.push_str(&format!(" / {warning}"));
+                        }
+                    }
+                    Err(e) => self.status = format!("{format} export failed: {e}"),
+                }
+            }
+            Err(e) => self.status = e,
+        }
+    }
+
+    fn export_stl(&mut self) {
+        let Some(mut path) = FileDialog::new()
+            .add_filter("STL", &["stl"])
+            .set_file_name("carton.stl")
+            .save_file()
+        else {
+            return;
+        };
+        if path.extension().is_none() {
+            path.set_extension("stl");
+        }
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("stl"))
+        {
+            self.status = "Choose a .stl filename.".into();
+            return;
+        }
+        match solid_cuboid_stl(
+            self.scene.dimensions[0],
+            self.scene.dimensions[1],
+            self.scene.dimensions[2],
+        )
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| {
+            craft_atomic::atomic_write(&path, &bytes)
+                .map_err(|e| e.to_string())
+                .map(|()| format!("Saved {}", path.display()))
+        }) {
+            Ok(status) => self.status = status,
+            Err(e) => self.status = format!("STL export failed: {e}"),
+        }
+    }
+
+    fn export_png(&mut self, ui: &Ui) {
+        let Some(mut path) = FileDialog::new()
+            .add_filter("PNG", &["png"])
+            .set_file_name("carton.png")
+            .save_file()
+        else {
+            return;
+        };
+        if path.extension().is_none() {
+            path.set_extension("png");
+        }
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
+        {
+            self.status = "Choose a .png filename.".into();
+            return;
+        }
+        let scene = self.scene.clone();
+        let (tx, rx) = mpsc::channel();
+        self.export = Some(rx);
+        self.status = "Rendering PNG...".into();
+        let ctx = ui.ctx().clone();
+        thread::spawn(move || {
+            let result = scene
+                .png(OUTPUT)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| {
+                    craft_atomic::atomic_write(&path, &bytes).map_err(|e| e.to_string())
+                })
+                .map(|()| format!("Saved {}", path.display()));
+            let _ = tx.send(result);
+            ctx.request_repaint();
+        });
+    }
+    fn undo(&mut self) {
+        self.undo_in_frame = true;
+        if let Some(previous) = self.history.undo() {
+            self.scene = previous;
+            self.flat.clear();
+            self.preview = None;
+            self.status = tr(self.language, "Undid last change").into();
+        }
+    }
+    fn header(&mut self, ui: &mut Ui) {
+        let lang = self.language;
+        if let Some(rx) = &self.export {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.status = result.unwrap_or_else(|e| format!("Export failed: {e}"));
+                    self.export = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.status = "Export interrupted.".into();
+                    self.export = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        ui.horizontal_centered(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(29., 30.), Sense::hover());
+            let c = r.center();
+            let points = [
+                (0., -14.),
+                (13., -7.),
+                (13., 7.),
+                (0., 14.),
+                (-13., 7.),
+                (-13., -7.),
+            ]
+            .map(|(x, y)| c + vec2(x, y));
+            ui.painter().add(egui::Shape::convex_polygon(
+                points.to_vec(),
+                ACCENT,
+                Stroke::NONE,
+            ));
+            for i in [1, 3, 5] {
+                ui.painter().line_segment([c, points[i]], (2., INK));
+            }
+            ui.label(RichText::new("MockupCraft").strong().size(20.));
+            ui.separator();
+            ui.label(RichText::new(tr(lang, "Carton studio")).color(MUTED));
+            if ui
+                .add_enabled(!self.history.is_empty(), Button::new(tr(lang, "Undo")))
+                .on_hover_text("Ctrl+Z")
+                .clicked()
+            {
+                self.undo();
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let export = Button::new(RichText::new(tr(lang, "Export PNG")).strong().color(INK))
+                    .fill(ACCENT)
+                    .min_size(vec2(125., 34.));
+                if ui.add_enabled(self.export.is_none(), export).clicked() {
+                    self.export_png(ui);
+                }
+                if ui.button(tr(lang, "Save")).clicked() {
+                    self.save_project(false);
+                }
+                if ui.button(tr(lang, "Save As")).clicked() {
+                    self.save_project(true);
+                }
+                if ui.button(tr(lang, "Open")).clicked() {
+                    self.open_project();
+                }
+                if ui.button(tr(lang, "New")).clicked() {
+                    self.new_project();
+                }
+                if ui.button(tr(lang, "Templates")).clicked() {
+                    self.template_open = true;
+                }
+                if ui
+                    .selectable_label(self.language == Language::Arabic, "العربية")
+                    .clicked()
+                {
+                    self.set_language(Language::Arabic);
+                }
+                if ui
+                    .selectable_label(self.language == Language::English, "English")
+                    .clicked()
+                {
+                    self.set_language(Language::English);
+                }
+                if ui.available_width() > 95. {
+                    ui.label(RichText::new("2048 x 2048 px").color(MUTED));
+                }
+            });
+        });
+    }
+    fn layout_map(&mut self, ui: &mut Ui) {
+        let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 154.), Sense::hover());
+        let [w, d, h] = self.scene.dimensions.map(|x| x as f32);
+        let bounds = vec2(2. * (w + d), h + 2. * d);
+        let k = (area.width() / bounds.x).min(area.height() / bounds.y);
+        let start = area.center() - bounds * k * 0.5;
+        let offsets = [
+            (d, d),
+            (d + w, d),
+            (2. * d + w, d),
+            (0., d),
+            (d, 0.),
+            (d, d + h),
+        ];
+        if self.flat.is_empty() {
+            for id in 0..6 {
+                let sz = self.scene.face_size(id);
+                let dims = (sz * (240. / sz.max_elem())).max(Vec2::splat(1.));
+                let (tw, th) = (dims.x as u32, dims.y as u32);
+                let pixels = RgbaImage::from_fn(tw, th, |x, y| {
+                    let [r, g, b] = self.scene.paper(
+                        id,
+                        (x as f32 + 0.5) / tw as f32,
+                        (y as f32 + 0.5) / th as f32,
+                    );
+                    image::Rgba([r, g, b, 255])
+                });
+                self.flat.push(image_texture(ui, &pixels));
+            }
+        }
+        for (id, (x, y)) in offsets.into_iter().enumerate() {
+            let r = Rect::from_min_size(start + vec2(x, y) * k, self.scene.face_size(id) * k);
+            let response = ui
+                .interact(r, ui.scope_id().with(id), Sense::click())
+                .on_hover_text(face_name(self.language, id));
+            if response.clicked() {
+                self.active = id;
+            }
+            ui.painter().image(
+                self.flat[id].id(),
+                r,
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+            ui.painter()
+                .rect_stroke(r, 0, (1., INK), StrokeKind::Inside);
+            if self.active == id || response.hovered() {
+                ui.painter()
+                    .rect_stroke(r, 0, (3., ACCENT), StrokeKind::Inside);
+            }
+        }
+    }
+    fn artwork(&mut self, ui: &mut Ui) {
+        let lang = self.language;
+        section(ui, lang, tr(lang, "CARTON   /   OUTSIDE SIZE"));
+        localized_horizontal(ui, lang, |ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(83., 108.), Sense::hover());
+            let p = ui.painter();
+            let a = r.left_top() + vec2(4., 28.);
+            let w = vec2(41., 0.);
+            let d = vec2(20., -14.);
+            let h = vec2(0., 60.);
+            for (o, u, v) in [(a, w, h), (a, w, d), (a + w, d, h)] {
+                p.add(egui::Shape::closed_line(
+                    vec![o, o + u, o + u + v, o + v],
+                    (1.3, MUTED),
+                ));
+            }
+            for (label, pos) in [
+                ("W", a + w * 0.5 + h + vec2(0., 10.)),
+                ("D", a + w + d * 0.5 - vec2(0., 9.)),
+                ("H", a + w + d + h * 0.5 + vec2(10., 0.)),
+            ] {
+                p.text(
+                    pos,
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::monospace(12.),
+                    ACCENT,
+                );
+            }
+            ui.vertical(|ui| {
+                for (label, value) in [tr(lang, "Width"), tr(lang, "Depth"), tr(lang, "Height")]
+                    .into_iter()
+                    .zip(&mut self.scene.dimensions)
+                {
+                    localized_horizontal(ui, lang, |ui| {
+                        ui.add_sized([43., 24.], egui::Label::new(label));
+                        ui.add(
+                            DragValue::new(value)
+                                .range(5.0..=2000.)
+                                .speed(0.5)
+                                .suffix(" mm"),
+                        );
+                    });
+                }
+            });
+        });
+        ui.separator();
+        section(ui, lang, tr(lang, "ARTWORK   /   FLAT VIEW"));
+        let previous = self.active;
+        self.layout_map(ui);
+        localized_horizontal(ui, lang, |ui| {
+            egui::ComboBox::from_id_salt("face").width(84.).show_index(
+                ui,
+                &mut self.active,
+                6,
+                |i| face_name(self.language, i),
+            );
+            if ui.button(tr(lang, "Place image...")).clicked()
+                && let Some(path) = FileDialog::new()
+                    .add_filter("Artwork", &["png", "jpg", "jpeg"])
+                    .pick_file()
+            {
+                self.import(&path);
+            }
+        });
+        if previous != self.active {
+            self.scene.reveal(self.active);
+        }
+        ui.checkbox(&mut self.scene.wrap, tr(lang, "Wrap front onto right side"))
+            .on_hover_text(
+                "Uses one image across both faces. Turn off to restore the separate side artwork.",
+            );
+        let id = self.scene.layer_id(self.active);
+        let print_check = self.scene.artwork_print_check(self.active);
+        let mut alignment = None;
+        let layer = &mut self.scene.layers[id];
+        ui.add_enabled_ui(layer.image.is_some(), |ui| {
+            localized_horizontal(ui, lang, |ui| {
+                ui.label(tr(lang, "Artwork scale"));
+            });
+            ui.add(
+                Slider::new(&mut layer.scale, 0.05..=5.)
+                    .logarithmic(true)
+                    .suffix("x"),
+            );
+            if let Some(check) = print_check {
+                let low = check.dpi < 240.;
+                let label = if low { "Low print resolution" } else { "Print resolution" };
+                ui.label(
+                    RichText::new(format!("{}: {:.0} dpi", tr(lang, label), check.dpi))
+                        .color(if low { ACCENT } else { MUTED }),
+                );
+                if check.edge_issues > 0 {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}: {}",
+                            tr(lang, "Check bleed and edges"),
+                            check.edge_issues
+                        ))
+                        .color(ACCENT),
+                    );
+                }
+            }
+            for (axis, value) in layer.offset.iter_mut().enumerate() {
+                localized_horizontal(ui, lang, |ui| {
+                    ui.label(["X", "Y"][axis]);
+                    ui.add(
+                        DragValue::new(value)
+                            .speed(0.3)
+                            .range(-10000.0..=10000.)
+                            .suffix(" mm"),
+                    );
+                    ui.spacing_mut().item_spacing.x = 3.;
+                    let labels = [[tr(lang, "Left"), tr(lang, "Mid"), tr(lang, "Right")], [tr(lang, "Top"), tr(lang, "Mid"), tr(lang, "Base")]][axis];
+                    for (i, label) in labels.into_iter().enumerate() {
+                        if ui
+                            .small_button(label)
+                            .on_hover_text("Align artwork to this edge or centre")
+                            .clicked()
+                        {
+                            alignment = Some((axis, i as f32 - 1.));
+                        }
+                    }
+                });
+            }
+            localized_horizontal(ui, lang, |ui| {
+                if ui.button(tr(lang, "Rotate 90")).clicked() {
+                    layer.turn = (layer.turn + 1) % 4;
+                }
+                if ui.button(tr(lang, "Fit")).clicked() {
+                    *layer = Layer {
+                        image: layer.image.clone(),
+                        ..Default::default()
+                    };
+                }
+                if ui.button(tr(lang, "Clear")).clicked() {
+                    *layer = Layer::default();
+                }
+            });
+        });
+        if let Some((axis, edge)) = alignment {
+            self.scene.align(id, axis, edge);
+        }
+        ui.separator();
+        localized_horizontal(ui, lang, |ui| {
+            if ui.button(tr(lang, "Blank carton")).clicked() {
+                self.scene.layers = Default::default();
+                self.scene.wrap = false;
+                self.status = tr(self.language, "Blank carton").into();
+            }
+            if ui.button(tr(lang, "Load sample")).clicked() {
+                self.scene = Studio::sample();
+                self.backdrop = [239, 236, 228];
+                self.active = 0;
+                self.status = tr(self.language, "Sample carton   /   Sora Coffee").into();
+            }
+        });
+        ui.separator();
+        section(ui, lang, tr(lang, "PROJECT VARIANTS"));
+        let names = self
+            .project
+            .variant_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let mut selected = self.project.current_variant();
+        egui::ComboBox::from_id_salt("variant")
+            .width(132.)
+            .show_index(ui, &mut selected, names.len(), |i| names[i].as_str());
+        if selected != self.project.current_variant() {
+            self.switch_variant(selected);
+        }
+        localized_horizontal(ui, lang, |ui| {
+            if ui.button(tr(lang, "Duplicate")).clicked() {
+                self.duplicate_variant();
+            }
+            ui.label(tr(lang, "Name"));
+            let response =
+                ui.add(egui::TextEdit::singleline(&mut self.variant_name).desired_width(96.));
+            if response.changed() && !self.variant_name.trim().is_empty() {
+                self.project
+                    .rename_current(self.variant_name.trim().to_owned());
+                self.dirty = true;
+                self.recovery_pending = Some(Instant::now());
+            }
+        });
+        ui.separator();
+        section(ui, lang, tr(lang, "PRINT FILE   /   STRAIGHT TUCK END"));
+        localized_horizontal(ui, lang, |ui| {
+            ui.label(tr(lang, "Paper thickness"));
+            ui.add(
+                DragValue::new(&mut self.scene.stock_thickness)
+                    .range(0.1..=2.0)
+                    .speed(0.01)
+                    .suffix(" mm"),
+            );
+        });
+        ui.checkbox(
+            &mut self.scene.measure_inside,
+            tr(lang, "Entered sizes are inside measurements"),
+        )
+        .on_hover_text("The cutting layout adds two paper thicknesses on each dimension. Confirm critical work with the printer.");
+        localized_horizontal(ui, lang, |ui| {
+            ui.label(tr(lang, "Bleed"));
+            ui.add(
+                DragValue::new(&mut self.scene.bleed)
+                    .range(0.0..=20.0)
+                    .speed(0.1)
+                    .suffix(" mm"),
+            );
+            ui.label(tr(lang, "Safe margin"));
+            ui.add(
+                DragValue::new(&mut self.scene.safe_margin)
+                    .range(0.0..=50.0)
+                    .speed(0.1)
+                    .suffix(" mm"),
+            );
+        });
+        localized_horizontal(ui, lang, |ui| {
+            ui.label(tr(lang, "Flap clearance"));
+            ui.add(
+                DragValue::new(&mut self.scene.flap_clearance)
+                    .range(0.0..=3.0)
+                    .speed(0.01)
+                    .suffix(" mm"),
+            );
+            ui.label(tr(lang, "Corner radius"));
+            ui.add(
+                DragValue::new(&mut self.scene.corner_radius)
+                    .range(0.0..=5.0)
+                    .speed(0.01)
+                    .suffix(" mm"),
+            );
+        });
+        localized_horizontal(ui, lang, |ui| {
+            ui.label(tr(lang, "Glue flap"));
+            ui.add(
+                DragValue::new(&mut self.scene.glue_flap_width)
+                    .range(0.0..=80.0)
+                    .speed(0.1)
+                    .suffix(" mm"),
+            );
+            ui.label(tr(lang, "0 = automatic"))
+                .on_hover_text(tr(lang, "Manufacturing defaults are a starting point. Confirm clearance, crease and glue-flap measurements with the printer or die maker."));
+        });
+        let dimensions = self.scene.production_dimensions();
+        match Dieline::straight_tuck_end_with_options(
+            dimensions[0],
+            dimensions[1],
+            dimensions[2],
+            self.scene.diecut_options(),
+        ) {
+            Ok(dieline) if dieline.warnings.is_empty() => {
+                ui.colored_label(Color32::from_rgb(92, 184, 122), tr(lang, "Die geometry valid"));
+            }
+            Ok(dieline) => {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!(
+                            "{}: {}",
+                            tr(lang, "Production warning"),
+                            dieline.warnings[0]
+                        ))
+                        .color(Color32::from_rgb(240, 177, 90)),
+                    )
+                    .wrap(),
+                );
+            }
+            Err(error) => {
+                ui.add(
+                    egui::Label::new(RichText::new(error).color(Color32::from_rgb(235, 100, 90))).wrap(),
+                );
+            }
+        }
+        localized_horizontal(ui, lang, |ui| {
+            if ui.button(tr(lang, "Export SVG...")).clicked() {
+                self.export_dieline(DielineFormat::Svg);
+            }
+            if ui.button(tr(lang, "Export DXF...")).clicked() {
+                self.export_dieline(DielineFormat::Dxf);
+            }
+        });
+        localized_horizontal(ui, lang, |ui| {
+            if ui.button(tr(lang, "Export PDF...")).clicked() {
+                self.export_dieline(DielineFormat::Pdf);
+            }
+            if ui.button(tr(lang, "Export STL...")).clicked() {
+                self.export_stl();
+            }
+        });
+    }
+    fn studio(&mut self, ui: &mut Ui) {
+        let lang = self.language;
+        section(ui, lang, tr(lang, "CAMERA"));
+        localized_horizontal(ui, lang, |ui| {
+            for (name, yaw, pitch) in [(tr(lang, "Front"), 0., 0.), (tr(lang, "Angle"), 32., 18.), (tr(lang, "Camera top"), 0., 90.)] {
+                if ui.button(name).clicked() {
+                    self.scene.yaw = yaw;
+                    self.scene.pitch = pitch;
+                    self.scene.zoom = 1.;
+                }
+            }
+        });
+        localized_horizontal(ui, lang, |ui| {
+            ui.label(tr(lang, "Orbit"));
+        });
+        ui.add(Slider::new(&mut self.scene.yaw, -180.0..=180.).suffix(" deg"));
+        localized_horizontal(ui, lang, |ui| {
+            ui.label(tr(lang, "Elevation"));
+        });
+        ui.add(Slider::new(&mut self.scene.pitch, -90.0..=90.).suffix(" deg"));
+        localized_horizontal(ui, lang, |ui| {
+            ui.label(tr(lang, "Zoom"));
+        });
+        ui.add(Slider::new(&mut self.scene.zoom, 0.4..=2.5).suffix("x"));
+        localized_horizontal(ui, lang, |ui| {
+            if ui
+                .button(tr(lang, "Save view"))
+                .on_hover_text("Remember this angle and zoom in the project")
+                .clicked()
+            {
+                self.scene.saved_view = Some([self.scene.yaw, self.scene.pitch, self.scene.zoom]);
+                self.status = tr(self.language, "Camera saved in project").into();
+            }
+            if ui
+                .add_enabled(self.scene.saved_view.is_some(), Button::new(tr(lang, "Recall")))
+                .clicked()
+                && let Some(view) = self.scene.saved_view
+            {
+                [self.scene.yaw, self.scene.pitch, self.scene.zoom] = view;
+            }
+        });
+        ui.separator();
+        section(ui, lang, tr(lang, "FOLDING"));
+        ui.add(Slider::new(&mut self.scene.fold, 0.0..=1.0).text(tr(lang, "Fold amount")))
+            .on_hover_text(tr(lang, "0 is the open layout and 1 is the closed carton"));
+        ui.separator();
+        section(ui, lang, tr(lang, "PAPER & LIGHT"));
+        localized_horizontal(ui, lang, |ui| {
+            ui.label(tr(lang, "Material"));
+        });
+        let mut material = self.scene.material;
+        egui::ComboBox::from_id_salt("material-preset")
+            .selected_text(tr(lang, self.scene.material.spec().name))
+            .show_ui(ui, |ui| {
+                for preset in MaterialPreset::ALL {
+                    ui.selectable_value(&mut material, preset, tr(lang, preset.spec().name));
+                }
+            });
+        localized_horizontal(ui, lang, |ui| {
+            for preset in MaterialPreset::ALL {
+                let spec = preset.spec();
+                let mut swatch = Button::new("   ").fill(Color32::from_rgb(
+                    spec.surface[0],
+                    spec.surface[1],
+                    spec.surface[2],
+                ));
+                if material == preset {
+                    swatch = swatch.stroke(Stroke::new(1.5, ACCENT));
+                }
+                if ui
+                    .add(swatch)
+                    .on_hover_text(tr(lang, spec.name))
+                    .clicked()
+                {
+                    material = preset;
+                }
+            }
+        });
+        if material != self.scene.material {
+            self.scene.apply_material(material);
+        }
+        for text in [
+            tr(lang, "Materials set starting values."),
+            tr(lang, "Confirm printer specifications."),
+        ] {
+            ui.add(
+                egui::Label::new(RichText::new(text).size(11.).color(MUTED)).wrap(),
+            );
+        }
+        localized_horizontal(ui, lang, |ui| {
+            ui.selectable_value(&mut self.scene.satin, false, tr(lang, "Matte"));
+            ui.selectable_value(&mut self.scene.satin, true, tr(lang, "Satin"));
+        });
+        localized_horizontal(ui, lang, |ui| {
+            ui.label(tr(lang, "Light direction"));
+        });
+        ui.add(Slider::new(&mut self.scene.light, -90.0..=90.).suffix(" deg"));
+        ui.checkbox(&mut self.scene.shadow, tr(lang, "Contact shadow"));
+        ui.add_enabled(
+            self.scene.shadow,
+            Slider::new(&mut self.scene.softness, 0.0..=1.)
+                .text(tr(lang, "Softness"))
+                .show_value(false),
+        );
+        ui.separator();
+        section(ui, lang, tr(lang, "BACKGROUND"));
+        let mut transparent = self.scene.background.is_none();
+        ui.checkbox(&mut transparent, tr(lang, "Transparent PNG"));
+        ui.add_enabled_ui(!transparent, |ui| {
+            localized_horizontal(ui, lang, |ui| {
+                ui.color_edit_button_srgb(&mut self.backdrop);
+                for color in [
+                    [239, 236, 228],
+                    [255, 255, 255],
+                    [204, 220, 219],
+                    [35, 42, 47],
+                ] {
+                    if ui
+                        .add(
+                            Button::new("  ").fill(Color32::from_rgb(color[0], color[1], color[2])),
+                        )
+                        .clicked()
+                    {
+                        self.backdrop = color;
+                    }
+                }
+            });
+        });
+        self.scene.background = (!transparent).then_some(self.backdrop);
+    }
+    fn canvas(&mut self, ui: &mut Ui, before: &Studio) {
+        let area = ui.available_rect_before_wrap();
+        let edge = (area.width().min(area.height()) - 40.).max(1.);
+        let rect = Rect::from_center_size(area.center(), Vec2::splat(edge));
+        let response = ui.interact(rect, ui.scope_id().with("stage"), Sense::click_and_drag());
+        let pointer = ui.input(|i| i.pointer.hover_pos().or(i.pointer.latest_pos()));
+        let hovered = pointer.filter(|p| rect.contains(*p)).and_then(|p| {
+            let uv = (p - rect.min) / edge;
+            self.scene.pick(uv.x, uv.y)
+        });
+        if response.clicked()
+            && let Some(face) = hovered
+        {
+            self.active = face;
+        }
+        if response.dragged() {
+            let delta = response.drag_delta();
+            self.scene.yaw = (self.scene.yaw - delta.x * 0.4 + 180.).rem_euclid(360.) - 180.;
+            self.scene.pitch = (self.scene.pitch + delta.y * 0.35).clamp(-90., 90.);
+        }
+        if response.hovered() {
+            let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+            self.scene.zoom = (self.scene.zoom * (wheel * 0.002).exp()).clamp(0.4, 2.5);
+        }
+        if let Some(path) = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned())) {
+            if let Some(face) = hovered {
+                self.active = face;
+            }
+            self.import(&path);
+        }
+        if self.scene.background.is_none() {
+            let p = ui.painter().with_clip_rect(rect);
+            for y in 0..(edge / 14.).ceil() as i32 {
+                for x in 0..(edge / 14.).ceil() as i32 {
+                    let color = if (x + y) % 2 == 0 { 82 } else { 97 };
+                    p.rect_filled(
+                        Rect::from_min_size(
+                            rect.min + vec2(x as f32, y as f32) * 14.,
+                            Vec2::splat(14.),
+                        ),
+                        0,
+                        Color32::from_gray(color),
+                    );
+                }
+            }
+        }
+        if self.preview.is_none() || self.scene != *before {
+            self.preview = Some(image_texture(ui, &self.scene.render(PREVIEW_RENDER)));
+            ui.ctx().request_repaint();
+        }
+        if let Some(texture) = &self.preview {
+            ui.painter().image(
+                texture.id(),
+                rect,
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+        }
+        if let Some(face) = self.scene.faces().iter().find(|f| f.id == self.active) {
+            let outline = face.corners().map(|v| rect.min + v * edge);
+            ui.painter()
+                .with_clip_rect(rect)
+                .add(egui::Shape::closed_line(outline.to_vec(), (1.5, ACCENT)));
+        }
+    }
+}
+
+impl App {
+    fn template_window(&mut self, ctx: &egui::Context) {
+        if !self.template_open {
+            return;
+        }
+        let lang = self.language;
+        let mut open = self.template_open;
+        egui::Window::new(tr(lang, "TEMPLATE STUDIO"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size([710., 570.])
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(tr(
+                                lang,
+                                "Curated commercial-use packaging templates. Generated text currently uses Latin letters.",
+                            ))
+                            .color(MUTED),
+                        );
+                        ui.add_space(6.);
+                        ui.horizontal(|ui| {
+                            ui.label(tr(lang, "Brand"));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.template_brand)
+                                    .desired_width(118.)
+                                    .hint_text("SORA"),
+                            );
+                            ui.label(tr(lang, "Product"));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.template_product)
+                                    .desired_width(150.)
+                                    .hint_text("SINGLE ORIGIN"),
+                            );
+                        });
+                        ui.add_space(4.);
+                        ui.label(RichText::new(tr(lang, "Carton size presets")).strong());
+                        ui.horizontal_wrapped(|ui| {
+                            for preset in CARTON_PRESETS {
+                                if ui.button(tr(lang, preset.name)).clicked() {
+                                    self.scene.dimensions = preset.dimensions;
+                                    self.flat.clear();
+                                    self.preview = None;
+                                    self.status = format!(
+                                        "{}: {} x {} x {} mm",
+                                        tr(lang, preset.name),
+                                        preset.dimensions[0],
+                                        preset.dimensions[1],
+                                        preset.dimensions[2]
+                                    );
+                                }
+                            }
+                        });
+                        ui.separator();
+                        egui::Grid::new("template-grid")
+                            .num_columns(3)
+                            .spacing([14., 14.])
+                            .show(ui, |ui| {
+                                for (index, spec) in TEMPLATES.iter().enumerate() {
+                                    ui.vertical(|ui| {
+                                        ui.set_max_width(174.);
+                                        let texture = if let Some(texture) = self.template_previews.get(&index) {
+                                            Some(texture.clone())
+                                        } else {
+                                            mockupcraft::preview_image(index, 260).map(|image| {
+                                                let texture = image_texture(ui, &image);
+                                                self.template_previews.insert(index, texture.clone());
+                                                texture
+                                            })
+                                        };
+                                        let (rect, _) = ui.allocate_exact_size(vec2(150., 218.), Sense::hover());
+                                        if let Some(texture) = texture {
+                                            ui.painter().image(
+                                                texture.id(),
+                                                rect,
+                                                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                                                Color32::WHITE,
+                                            );
+                                        }
+                                        ui.painter().rect_stroke(
+                                            rect,
+                                            3,
+                                            (1., Color32::from_rgb(70, 77, 80)),
+                                            StrokeKind::Inside,
+                                        );
+                                        ui.label(RichText::new(spec.name).strong());
+                                        ui.label(RichText::new(spec.category).size(11.).color(ACCENT));
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(spec.description).size(11.).color(MUTED),
+                                            )
+                                            .wrap(),
+                                        );
+                                        let mut apply_scope = None;
+                                        ui.horizontal(|ui| {
+                                            if ui.small_button(tr(lang, "Apply scene")).clicked() {
+                                                apply_scope = Some(true);
+                                            }
+                                            if ui.small_button(tr(lang, "Apply face")).clicked() {
+                                                apply_scope = Some(false);
+                                            }
+                                        });
+                                        if let Some(full_carton) = apply_scope
+                                            && let Some(name) = mockupcraft::apply_template(
+                                                &mut self.scene,
+                                                index,
+                                                self.active,
+                                                full_carton,
+                                                &self.template_brand,
+                                                &self.template_product,
+                                            )
+                                        {
+                                            self.preview = None;
+                                            self.flat.clear();
+                                            self.status = format!("{}: {name}", tr(lang, "Applied template"));
+                                        }
+                                    });
+                                    if (index + 1) % 3 == 0 {
+                                        ui.end_row();
+                                    }
+                                }
+                            });
+                        ui.separator();
+                        ui.label(RichText::new(tr(lang, "Template licensing")).strong());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(tr(
+                                    lang,
+                                    "Photos use the Unsplash License, which permits commercial use. Templates transform the photos with layout, color and typography. Do not extract or redistribute the photos as a standalone stock library. Montserrat font: SIL Open Font License.",
+                                ))
+                                .size(11.)
+                                .color(MUTED),
+                            )
+                            .wrap(),
+                        );
+                        ui.hyperlink_to("Unsplash license", "https://unsplash.com/license");
+                    });
+            });
+        self.template_open = open;
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        let lang = self.language;
+        if ui.input(|i| i.viewport().close_requested()) && self.dirty {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            if self.confirm_discard("closing MockupCraft") {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        self.undo_in_frame = false;
+        let before = self.scene.clone();
+        let before_active = self.active;
+        let before_variant_name = self.variant_name.clone();
+        let bar = Frame::new()
+            .fill(INK)
+            .inner_margin(egui::Margin::symmetric(18, 9));
+        Panel::top("top")
+            .exact_size(58.)
+            .resizable(false)
+            .frame(bar)
+            .show(ui, |ui| self.header(ui));
+        Panel::bottom("status")
+            .resizable(false)
+            .frame(bar)
+            .show(ui, |ui| {
+                localized_horizontal(ui, lang, |ui| {
+                    ui.label(RichText::new(&self.status).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(tr(
+                            self.language,
+                            "Drag to orbit   /   Scroll to zoom   /   Drop PNG or JPEG on a face",
+                        ));
+                    });
+                });
+            });
+        let available = ui.available_rect_before_wrap();
+        let (art_rect, studio_rect, center_rect) = if self.language.rtl() {
+            let art = Rect::from_min_max(
+                pos2(available.max.x - ART_PANEL_WIDTH, available.min.y),
+                available.max,
+            );
+            let studio = Rect::from_min_size(
+                available.min,
+                vec2(STUDIO_PANEL_WIDTH, available.height()),
+            );
+            let center = Rect::from_min_max(
+                pos2(studio.max.x, available.min.y),
+                pos2(art.min.x, available.max.y),
+            );
+            (art, studio, center)
+        } else {
+            let art = Rect::from_min_size(
+                available.min,
+                vec2(ART_PANEL_WIDTH, available.height()),
+            );
+            let studio = Rect::from_min_max(
+                pos2(available.max.x - STUDIO_PANEL_WIDTH, available.min.y),
+                available.max,
+            );
+            let center = Rect::from_min_max(
+                pos2(art.max.x, available.min.y),
+                pos2(studio.min.x, available.max.y),
+            );
+            (art, studio, center)
+        };
+        fixed_panel(ui, art_rect, "artwork-panel", |ui| self.artwork(ui));
+        fixed_panel(ui, studio_rect, "studio-panel", |ui| self.studio(ui));
+        ui.painter()
+            .rect_filled(center_rect, 0, Color32::from_rgb(49, 55, 58));
+        let mut center_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(center_rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        center_ui.shrink_clip_rect(center_rect);
+        self.canvas(&mut center_ui, &before);
+        self.template_window(ui.ctx());
+        if ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Z)) {
+            self.undo();
+        }
+        if before != self.scene && !self.undo_in_frame {
+            self.history
+                .record(&before, Instant::now(), Duration::from_millis(500));
+        }
+        let now = Instant::now();
+        if !self.suppress_dirty_frame
+            && (before != self.scene
+                || before_active != self.active
+                || before_variant_name != self.variant_name)
+        {
+            self.dirty = true;
+            self.recovery_pending = Some(now);
+            ui.ctx().request_repaint_after(Duration::from_millis(1600));
+        }
+        self.suppress_dirty_frame = false;
+        if self.recovery_pending.is_some() {
+            ui.ctx().request_repaint();
+        }
+        if self
+            .recovery_pending
+            .is_some_and(|then| now.duration_since(then) > Duration::from_millis(1500))
+        {
+            self.write_recovery();
+            self.recovery_pending = None;
+        }
+        if before.layers != self.scene.layers
+            || before.wrap != self.scene.wrap
+            || before.dimensions != self.scene.dimensions
+        {
+            self.flat.clear();
+        }
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.recovery_active {
+            let _ = std::fs::remove_file(recovery_file());
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    #[test]
+    fn recovered_autosave_starts_dirty() {
+        let previous_appdata = std::env::var_os("APPDATA");
+        let root = std::env::temp_dir().join(format!(
+            "mockupcraft-recovery-test-{}",
+            std::process::id()
+        ));
+        unsafe { std::env::set_var("APPDATA", &root) };
+        std::fs::create_dir_all(mockupcraft_dir()).unwrap();
+        Project::from_scene(Studio::default(), 0)
+            .save(&recovery_file())
+            .unwrap();
+        let app = App::new();
+        assert!(app.dirty);
+        assert!(app.recovery_active);
+        match previous_appdata {
+            Some(value) => unsafe { std::env::set_var("APPDATA", value) },
+            None => unsafe { std::env::remove_var("APPDATA") },
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

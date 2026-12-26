@@ -1,0 +1,24 @@
+[package]
+name = "mockupcraft"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Offline carton mockups and production-oriented dielines for packaging designers"
+license = "MIT"
+repository = "https://github.com/NibrasAz7/mockupcraft"
+
+[dependencies]
+craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "a3e0b5a9440d18f19422a9dca13516747b7d3181" }
+eframe = { version = "=0.37.0", default-features = false, features = ["default_fonts", "system_fonts", "glow", "x11"] }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
+rfd = "=0.17.2"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+base64 = "=0.22.1"
+ab_glyph = "=0.2.32"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = 2

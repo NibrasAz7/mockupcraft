@@ -1,0 +1,122 @@
+<!-- markdownlint-disable MD033 MD041 -->
+<div align="center">
+  <img src="docs/icon.svg" width="92" alt="MockupCraft icon">
+  <h1>MockupCraft</h1>
+  <p><strong>Offline carton mockups and production-oriented dielines for packaging designers.</strong></p>
+  <p>
+    <a href="https://github.com/NibrasAz7/mockupcraft/releases"><img src="https://img.shields.io/github/v/release/NibrasAz7/mockupcraft?style=flat-square" alt="Latest release"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow?style=flat-square" alt="MIT license"></a>
+    <a href="https://github.com/NibrasAz7/mockupcraft"><img src="https://img.shields.io/badge/status-beta-orange?style=flat-square" alt="Beta status"></a>
+    <a href="https://github.com/NibrasAz7/mockupcraft/releases"><img src="https://img.shields.io/badge/platform-Windows-blue?style=flat-square" alt="Windows platform"></a>
+    <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/rust-2024%20edition-orange?style=flat-square" alt="Rust 2024 edition"></a>
+  </p>
+</div>
+
+<p align="center">
+  <a href="#about">About</a> •
+  <a href="#features">Features</a> •
+  <a href="#download">Download</a> •
+  <a href="#build-from-source">Build</a> •
+  <a href="#documentation">Docs</a> •
+  <a href="#roadmap">Roadmap</a>
+</p>
+
+![MockupCraft carton studio](docs/project-ui.png)
+
+## About
+
+MockupCraft is a local Rust desktop application for creating carton mockups, adapting packaging templates, previewing board materials, and generating starter production geometry. It is designed for graphic designers who need client-ready carton images without uploading artwork or depending on a web service.
+
+The current release focuses on one well-tested workflow: a straight-tuck-end carton. Broader packaging families are planned after the core workflow matures.
+
+## Features
+
+| Area | Current capabilities |
+|---|---|
+| Carton mockups | Width/depth/height controls, interactive 3D orbit, camera presets, zoom, contact shadows, transparent or coloured backgrounds |
+| Artwork | PNG/JPEG placement, drag and drop onto faces, move/scale/rotate/fit/align controls, front-to-right-face wrapping |
+| Template studio | Eight curated offline packaging templates, carton size presets, brand/product text, selected-face or coordinated-carton application |
+| Materials | SBS whiteboard, natural kraft, recycled greyboard, premium black board and microflute kraft presets with visual and production defaults |
+| Production | Straight-tuck-end dieline, gradual folding preview, thickness conversion, bleed, safe margins, flap clearance, corner radius and glue-flap controls |
+| Export | High-resolution PNG, SVG, DXF, tiled actual-size PDF and blank carton STL |
+| Projects | Versioned `.mcproj` files, named variants, undo, autosave recovery, saved camera views |
+| Interface | English and Arabic interface labels with mirrored RTL panel layout |
+
+<table>
+  <tr>
+    <td><img src="docs/template-gallery.png" alt="Curated packaging template gallery"></td>
+    <td><img src="docs/material-gallery.png" alt="Board material comparison"></td>
+  </tr>
+</table>
+
+## Download
+
+Download the latest Windows portable package from [GitHub Releases](https://github.com/NibrasAz7/mockupcraft/releases), extract it, and run `mockupcraft.exe`.
+
+> [!NOTE]
+> The first release is an unsigned portable Windows build. Windows SmartScreen may ask for confirmation before running it.
+
+## Build from source
+
+### Prerequisites
+
+- A current stable Rust toolchain with Cargo
+- Git
+
+### Build and run
+
+```bash
+git clone https://github.com/NibrasAz7/mockupcraft.git
+cd mockupcraft
+cargo run --locked --release
+```
+
+### Verify
+
+```bash
+cargo test --locked --release
+cargo clippy --locked --release --all-targets -- -D warnings
+```
+
+The current test suite covers carton rendering, project persistence, malformed project rejection, materials, templates, folding geometry, STL output, and SVG/DXF/PDF structural output.
+
+## Production output
+
+MockupCraft separates production geometry into cut, crease/fold, glue, bleed, safe-margin and dimension layers where the format supports them. PDF export is tiled at actual size and includes a scale-check ruler.
+
+A representative straight-tuck-end SVG is available at [`docs/carton-dieline.svg`](docs/carton-dieline.svg).
+
+> [!IMPORTANT]
+> MockupCraft produces a technical starting point, not a certified press-ready die. Always confirm final measurements, crease allowances, material behaviour, and export interpretation with the printer or die maker before production.
+
+## Current limitations
+
+- One structural construction is implemented: straight-tuck-end carton.
+- Templates are raster compositions after application; text and layout elements are not editable vector objects.
+- Generated template lettering currently supports Latin letters; Arabic template lettering is not shaped yet.
+- The Arabic/RTL interface is operational, but detailed text editing and mixed Arabic/English typography need further review.
+- Material ink behaviour is a visual approximation, not ICC/CMYK colour-managed proofing.
+- Specialty print processes such as white ink, foil, spot UV, embossing and debossing are not modelled.
+- Perforations, windows, sleeves, mailers, trays, bottles, cans and pouches are not implemented yet.
+
+## Documentation
+
+- [Product and architecture plan](PLAN.md)
+- [Research notes and reuse decisions](RESEARCH.md)
+- [English designer feature checklist](DESIGNER-EN.md)
+- [Arabic designer feature checklist](DESIGNER-AR.md)
+- [Bundled template attribution](assets/templates/ATTRIBUTION.md)
+- [Third-party notices](NOTICE)
+
+## Roadmap
+
+- Additional carton and packaging construction families
+- Editable text/vector template layers
+- Arabic-shaped template typography
+- More precise artwork edge and bleed visualisation
+- Printer-specific material and crease profiles
+- Verified builds for additional desktop platforms
+
+## Asset and attribution notes
+
+Bundled template photographs are used under the Unsplash License as transformed packaging templates; they are not a standalone stock-photo library. The bundled Montserrat font is under the SIL Open Font License. Packaging-layout ideas adapted from PackBox Studio are credited in [`NOTICE`](NOTICE). See [`assets/templates/ATTRIBUTION.md`](assets/templates/ATTRIBUTION.md) for source URLs and restrictions.

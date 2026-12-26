@@ -1,0 +1,363 @@
+use image::{Rgba, RgbaImage};
+use mockupcraft::{MaterialPreset, Studio};
+
+
+#[test]
+fn material_presets_apply_visual_and_production_defaults() {
+    let mut scene = Studio::default();
+    scene.apply_material(MaterialPreset::KraftNatural);
+    let kraft = MaterialPreset::KraftNatural.spec();
+    assert_eq!(scene.stock_thickness, kraft.thickness);
+    assert_eq!(scene.flap_clearance, kraft.flap_clearance);
+    assert_eq!(scene.corner_radius, kraft.corner_radius);
+    assert!(!scene.satin);
+    assert_eq!(scene.paper(0, 0.5, 0.5), kraft.surface);
+
+    scene.apply_material(MaterialPreset::PremiumBlack);
+    assert_eq!(scene.material, MaterialPreset::PremiumBlack);
+    assert!(scene.satin);
+    assert_eq!(scene.paper(0, 0.5, 0.5), [37, 40, 43]);
+}
+
+#[test]
+fn uncoated_material_mutes_artwork_more_than_coated_whiteboard() {
+    let art = RgbaImage::from_pixel(100, 160, Rgba([255, 0, 0, 255]));
+    let mut white = Studio::default();
+    white.place(0, art.clone());
+    let mut kraft = Studio::default();
+    kraft.apply_material(MaterialPreset::KraftNatural);
+    kraft.place(0, art);
+    let coated = white.paper(0, 0.5, 0.5);
+    let natural = kraft.paper(0, 0.5, 0.5);
+    assert!(natural[0] < coated[0]);
+    assert!(natural[1] > coated[1]);
+}
+
+#[test]
+fn every_material_preset_produces_valid_default_diecut_geometry() {
+    for material in MaterialPreset::ALL {
+        let mut scene = Studio::default();
+        scene.apply_material(material);
+        let dimensions = scene.production_dimensions();
+        let dieline = mockupcraft::Dieline::straight_tuck_end_with_options(
+            dimensions[0],
+            dimensions[1],
+            dimensions[2],
+            scene.diecut_options(),
+        );
+        assert!(dieline.is_ok(), "{} failed", material.spec().name);
+    }
+}
+
+
+#[test]
+fn material_gallery_is_written_and_presets_are_visually_distinct() {
+    use image::imageops;
+    let tile = 300;
+    let cols = MaterialPreset::ALL.len();
+    let mut sheet = RgbaImage::from_pixel(
+        tile * cols as u32,
+        tile * 2,
+        Rgba([239, 236, 228, 255]),
+    );
+    let mut centers = Vec::new();
+    for (i, material) in MaterialPreset::ALL.into_iter().enumerate() {
+        let mut blank = Studio::default();
+        blank.apply_material(material);
+        let blank_render = blank.render(tile);
+        centers.push(blank_render[(tile / 2, tile / 2)]);
+        imageops::overlay(&mut sheet, &blank_render, (i as u32 * tile) as i64, 0);
+
+        let mut printed = Studio::sample();
+        printed.apply_material(material);
+        let printed_render = printed.render(tile);
+        imageops::overlay(&mut sheet, &printed_render, (i as u32 * tile) as i64, tile as i64);
+    }
+    for i in 0..centers.len() {
+        for j in i + 1..centers.len() {
+            assert_ne!(centers[i], centers[j], "materials {i} and {j} look identical");
+        }
+    }
+    std::fs::create_dir_all("target").unwrap();
+    sheet.save("target/material-gallery.png").unwrap();
+}
+
+#[test]
+fn rotated_art_can_be_aligned_to_a_physical_edge() {
+    let mut s = Studio::default();
+    s.place(0, RgbaImage::from_pixel(20, 40, Rgba([80, 100, 120, 255])));
+    s.layers[0].turn = 1;
+    s.align(0, 1, 1.);
+    // 2:1 artwork on 100 x 160 mm face is 50 mm high after fitting.
+    assert_eq!(s.layers[0].offset, [0., 55.]);
+    assert_eq!(s.paper(0, 0.5, 0.99), [80, 100, 120]);
+    assert_ne!(s.paper(0, 0.5, 0.6), [80, 100, 120]);
+}
+
+#[test]
+fn selecting_hidden_face_makes_it_visible_without_moving_visible_faces() {
+    let mut s = Studio::default();
+    let camera = (s.yaw, s.pitch);
+    s.reveal(1);
+    assert_eq!(camera, (s.yaw, s.pitch));
+    for id in [2, 4, 5, 3, 0] {
+        s.reveal(id);
+        assert!(s.faces().iter().any(|face| face.id == id));
+    }
+}
+
+#[test]
+fn png_preserves_exact_backdrop_and_alpha() {
+    let mut s = Studio {
+        background: Some([5, 21, 40]),
+        ..Default::default()
+    };
+    let bytes = s.png(256).unwrap();
+    let frame = image::load_from_memory(&bytes).unwrap().to_rgba8();
+    assert_eq!(frame.dimensions(), (256, 256));
+    assert_eq!(frame[(0, 0)], Rgba([5, 21, 40, 255]));
+    s.background = None;
+    let clear = image::load_from_memory(&s.png(256).unwrap())
+        .unwrap()
+        .to_rgba8();
+    assert_eq!(clear[(0, 0)][3], 0);
+    assert_eq!(clear[(128, 128)], frame[(128, 128)]);
+}
+
+#[test]
+fn wrap_continues_at_the_right_edge_without_restarting() {
+    let mut s = Studio {
+        wrap: true,
+        ..Default::default()
+    };
+    s.place(
+        0,
+        RgbaImage::from_fn(160, 160, |x, _| Rgba([x as u8, 0, 0, 255])),
+    );
+    assert_eq!(s.paper(0, 0.995, 0.5)[0], 99);
+    assert_eq!(s.paper(1, 0.01, 0.5)[0], 100);
+    assert_eq!(s.paper(1, 0.99, 0.5)[0], 159);
+}
+
+#[test]
+fn demo_exports_a_full_size_product_shot() {
+    let studio = Studio::sample();
+    let shot = studio.png(2048).unwrap();
+    assert_eq!(image::load_from_memory(&shot).unwrap().width(), 2048);
+    std::fs::write("target/carton-preview.png", shot).unwrap();
+}
+
+#[test]
+fn undo_groups_a_continuous_adjustment_into_one_step() {
+    use std::time::{Duration, Instant};
+    let mut history = mockupcraft::EditHistory::default();
+    let start = Instant::now();
+    history.record(&1, start, Duration::from_millis(500));
+    history.record(
+        &2,
+        start + Duration::from_millis(100),
+        Duration::from_millis(500),
+    );
+    history.record(
+        &3,
+        start + Duration::from_millis(200),
+        Duration::from_millis(500),
+    );
+    assert_eq!(history.len(), 1);
+    assert_eq!(history.undo(), Some(1));
+    assert_eq!(history.undo(), None);
+}
+
+#[test]
+fn undo_starts_a_new_step_after_an_idle_gap() {
+    use std::time::{Duration, Instant};
+    let mut history = mockupcraft::EditHistory::default();
+    let start = Instant::now();
+    history.record(&1, start, Duration::from_millis(500));
+    history.record(
+        &2,
+        start + Duration::from_millis(501),
+        Duration::from_millis(500),
+    );
+    assert_eq!(history.len(), 2);
+    assert_eq!(history.undo(), Some(2));
+    assert_eq!(history.undo(), Some(1));
+}
+
+#[test]
+fn project_roundtrip_preserves_scene_variants_and_artwork() {
+    let mut scene = Studio::sample();
+    scene.dimensions = [110., 65., 170.];
+    scene.yaw = -24.;
+    scene.pitch = 31.;
+    scene.zoom = 1.4;
+    scene.saved_view = Some([32., 18., 1.]);
+    scene.stock_thickness = 0.5;
+    scene.bleed = 4.;
+    scene.safe_margin = 6.;
+    scene.flap_clearance = 1.1;
+    scene.corner_radius = 1.4;
+    scene.glue_flap_width = 19.;
+    scene.measure_inside = true;
+    scene.fold = 0.35;
+    scene.material = MaterialPreset::RecycledGrey;
+    let mut project = mockupcraft::Project::from_scene(scene.clone(), 0);
+    project.rename_current("Coffee A");
+    project.duplicate_current("Coffee B");
+    project.select_variant(0);
+    project.replace_current_scene(scene.clone(), 0);
+    let encoded = project.encode().unwrap();
+    let decoded = mockupcraft::Project::decode(&encoded).unwrap();
+    assert_eq!(decoded.variant_names(), vec!["Coffee A", "Coffee B"]);
+    let restored = decoded.current_scene();
+    assert_eq!(restored.dimensions, [110., 65., 170.]);
+    assert_eq!(restored.yaw, -24.);
+    assert_eq!(restored.saved_view, Some([32., 18., 1.]));
+    assert_eq!(restored.stock_thickness, 0.5);
+    assert_eq!(restored.bleed, 4.);
+    assert_eq!(restored.safe_margin, 6.);
+    assert_eq!(restored.flap_clearance, 1.1);
+    assert_eq!(restored.corner_radius, 1.4);
+    assert_eq!(restored.glue_flap_width, 19.);
+    assert!(restored.measure_inside);
+    assert_eq!(restored.fold, 0.35);
+    assert_eq!(restored.material, MaterialPreset::RecycledGrey);
+    assert_eq!(restored.paper(0, 0.5, 0.5), scene.paper(0, 0.5, 0.5));
+}
+
+
+#[test]
+fn projects_saved_before_materials_default_to_coated_whiteboard() {
+    let project = mockupcraft::Project::from_scene(Studio::default(), 0);
+    let encoded = project.encode().unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    for variant in value["variants"].as_array_mut().unwrap() {
+        variant["scene"].as_object_mut().unwrap().remove("material");
+    }
+    let decoded = mockupcraft::Project::decode(&value.to_string()).unwrap();
+    assert_eq!(decoded.current_scene().material, MaterialPreset::SbsWhite);
+}
+
+#[test]
+fn project_decode_rejects_newer_versions_and_empty_variant_lists() {
+    let mut scene = Studio::default();
+    scene.place(0, RgbaImage::from_pixel(2, 2, Rgba([1, 2, 3, 255])));
+    let project = mockupcraft::Project::from_scene(scene, 0);
+    let encoded = project.encode().unwrap();
+    let newer = encoded.replace("\"version\": 1", "\"version\": 99");
+    assert!(mockupcraft::Project::decode(&newer).is_err());
+    let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    value["variants"] = serde_json::json!([]);
+    assert!(mockupcraft::Project::decode(&value.to_string()).is_err());
+}
+
+
+#[test]
+fn project_decode_rejects_nonfinite_or_out_of_range_scene_values() {
+    let project = mockupcraft::Project::from_scene(Studio::default(), 0);
+    let encoded = project.encode().unwrap();
+    for (path, value) in [
+        (vec!["dimensions", "0"], serde_json::json!(-10.0)),
+        (vec!["zoom"], serde_json::json!(20.0)),
+        (vec!["stock_thickness"], serde_json::json!(0.0)),
+    ] {
+        let mut scene_value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        let mut scene = &mut scene_value["variants"][0]["scene"];
+        for key in &path {
+            scene = if key.parse::<usize>().is_ok() {
+                &mut scene[key.parse::<usize>().unwrap()]
+            } else {
+                &mut scene[*key]
+            };
+        }
+        *scene = value;
+        assert!(mockupcraft::Project::decode(&scene_value.to_string()).is_err());
+    }
+
+    let mut scene_value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    scene_value["variants"][0]["scene"]["layers"][0]["scale"] = serde_json::json!(0.0);
+    assert!(mockupcraft::Project::decode(&scene_value.to_string()).is_err());
+
+    let mut scene_value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    scene_value["variants"][0]["scene"]["material"] = serde_json::json!("unobtainium");
+    assert!(mockupcraft::Project::decode(&scene_value.to_string()).is_err());
+}
+
+#[test]
+fn project_file_roundtrip_uses_atomic_compatible_bytes() {
+    let scene = Studio::sample();
+    let mut project = mockupcraft::Project::from_scene(scene, 2);
+    project.rename_current("Stored variant");
+    let path = std::env::temp_dir().join(format!("mockupcraft-test-{}.mcproj", std::process::id()));
+    project.save(&path).unwrap();
+    let loaded = mockupcraft::Project::load(&path).unwrap();
+    assert_eq!(loaded.active_face(), 2);
+    assert_eq!(loaded.variant_names(), vec!["Stored variant"]);
+    assert!(path.metadata().unwrap().len() > 1000);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn variant_switching_retains_independent_scene_edits() {
+    let first = Studio::default();
+    let second = Studio {
+        dimensions: [120., 70., 180.],
+        ..Default::default()
+    };
+    let mut project = mockupcraft::Project::from_scene(first.clone(), 0);
+    project.replace_current_scene(first, 0);
+    project.duplicate_current("Second");
+    project.replace_current_scene(second.clone(), 1);
+    assert_eq!(project.current_scene().dimensions, second.dimensions);
+    assert!(project.select_variant(0));
+    assert_eq!(project.current_scene().dimensions, [100., 60., 160.]);
+    assert!(project.select_variant(1));
+    assert_eq!(project.current_scene().dimensions, second.dimensions);
+}
+
+#[test]
+fn project_exposes_current_variant_name_and_history_can_be_cleared() {
+    let scene = Studio::default();
+    let mut project = mockupcraft::Project::from_scene(scene, 0);
+    project.rename_current("Edition");
+    assert_eq!(project.current_name(), "Edition");
+    let mut history = mockupcraft::EditHistory::default();
+    history.record(&1, std::time::Instant::now(), std::time::Duration::ZERO);
+    assert_eq!(history.len(), 1);
+    history.clear();
+    assert!(history.is_empty());
+}
+
+#[test]
+fn artwork_resolution_is_reported_at_physical_print_size() {
+    let mut scene = Studio::default();
+    scene.place(0, RgbaImage::from_pixel(100, 160, Rgba([1, 2, 3, 255])));
+    let dpi = scene.artwork_dpi(0).unwrap();
+    assert!((dpi - 25.4).abs() < 0.01);
+    assert!(scene.artwork_dpi(1).is_none());
+}
+
+#[test]
+fn artwork_print_check_counts_close_edges_and_missing_bleed() {
+    let mut scene = Studio::default();
+    scene.place(0, RgbaImage::from_pixel(100, 160, Rgba([1, 2, 3, 255])));
+    assert_eq!(scene.artwork_print_check(0).unwrap().edge_issues, 4);
+
+    scene.layers[0].scale = 0.8;
+    assert_eq!(scene.artwork_print_check(0).unwrap().edge_issues, 0);
+
+    scene.layers[0].scale = 0.95;
+    assert_eq!(scene.artwork_print_check(0).unwrap().edge_issues, 4);
+
+    scene.layers[0].scale = 1.1;
+    assert_eq!(scene.artwork_print_check(0).unwrap().edge_issues, 0);
+}
+
+#[test]
+fn inside_measurements_add_two_stock_thicknesses_for_production() {
+    let mut scene = Studio::default();
+    assert_eq!(scene.production_dimensions(), [100., 60., 160.]);
+    scene.measure_inside = true;
+    scene.stock_thickness = 0.5;
+    assert_eq!(scene.production_dimensions(), [101., 61., 161.]);
+}
