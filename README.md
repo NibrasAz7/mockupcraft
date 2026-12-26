@@ -5,6 +5,7 @@
   <p><strong>Offline carton mockups and production-oriented dielines for packaging designers.</strong></p>
   <p>
     <a href="https://github.com/NibrasAz7/mockupcraft/releases"><img src="https://img.shields.io/github/v/release/NibrasAz7/mockupcraft?style=flat-square" alt="Latest release"></a>
+    <a href="https://github.com/NibrasAz7/mockupcraft/actions/workflows/ci.yml"><img src="https://github.com/NibrasAz7/mockupcraft/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-yellow?style=flat-square" alt="MIT license"></a>
     <a href="https://github.com/NibrasAz7/mockupcraft"><img src="https://img.shields.io/badge/status-beta-orange?style=flat-square" alt="Beta status"></a>
     <a href="https://github.com/NibrasAz7/mockupcraft/releases"><img src="https://img.shields.io/badge/platform-Windows-blue?style=flat-square" alt="Windows platform"></a>
