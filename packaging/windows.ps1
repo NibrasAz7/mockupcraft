@@ -23,6 +23,7 @@ Compress-Archive -Path "$package\*" -DestinationPath "$dist\$base-Portable.zip"
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" packaging\windows.iss
 if ($LASTEXITCODE) { throw 'Installer compilation failed' }
 $assets = Get-Item "$dist\$base-Portable.zip", "$dist\$base-Setup.exe"
-$assets | ForEach-Object {
+$lines = $assets | ForEach-Object {
     (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name
-} | Set-Content "$dist\SHA256SUMS.txt" -Encoding ascii
+}
+[System.IO.File]::WriteAllText("$PSScriptRoot\..\$dist\SHA256SUMS.txt", ($lines -join "`n") + "`n", [System.Text.Encoding]::ASCII)
