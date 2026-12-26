@@ -15,6 +15,16 @@ fn open_ends_have_no_ghost_panels_or_creases() {
             ..Default::default()
         };
         let die = scene.dieline().unwrap();
+        if construction == Construction::Sleeve {
+            scene.render(640).save("target/sleeve-proof.png").unwrap();
+            let overhead = Studio {
+                pitch: 90.,
+                background: None,
+                shadow: false,
+                ..scene.clone()
+            };
+            assert_eq!(overhead.render(128)[(64, 64)][3], 0);
+        }
         assert_eq!(die.fold_lines.len(), folds);
         assert_eq!(panels_for(&scene).len(), folds + 1);
         assert!((die.height - height).abs() < 1e-6);

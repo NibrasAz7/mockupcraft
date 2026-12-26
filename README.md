@@ -74,6 +74,7 @@ Download the latest Windows portable package from [GitHub Releases](https://gith
 
 - A current stable Rust toolchain with Cargo
 - Git
+- Ubuntu: `pkg-config libwayland-dev libxkbcommon-dev libx11-dev libgl1-mesa-dev`
 
 ### Build and run
 

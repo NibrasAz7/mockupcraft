@@ -431,8 +431,16 @@ impl Studio {
                     let p = vec2(x as f32 + 0.5, y as f32 + 0.5) / n;
                     if let Some(uv) = face.uv(p) {
                         if interior {
-                            let [r, g, b] =
-                                self.material.spec().surface.map(|c| (c as f32 * 0.6) as u8);
+                            // Darken the inner walls away from the open rim.
+                            let depth = if face.id == 5 {
+                                1.
+                            } else if self.construction.has_face(5) {
+                                uv.y
+                            } else {
+                                uv.y.min(1. - uv.y)
+                            };
+                            let shade = (1.45 - face.brightness) * (1. - 0.65 * depth);
+                            let [r, g, b] = self.material.spec().surface.map(|c| (c as f32 * shade) as u8);
                             out[(x, y)] = Rgba([r, g, b, 255]);
                             continue;
                         }
