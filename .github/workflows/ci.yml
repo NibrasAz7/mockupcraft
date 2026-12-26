@@ -46,3 +46,19 @@ jobs:
 
       - name: Run Clippy
         run: cargo clippy --locked --release --all-targets -- -D warnings
+
+      - name: Package Windows installer and portable ZIP
+        if: runner.os == 'Windows'
+        run: ./packaging/windows.ps1
+
+      - name: Verify setup, installed files, shortcut and uninstall
+        if: runner.os == 'Windows'
+        run: ./packaging/test-install.ps1
+
+      - name: Upload verified Windows downloads
+        if: runner.os == 'Windows' && github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-x64
+          path: target/dist/*
+          if-no-files-found: error

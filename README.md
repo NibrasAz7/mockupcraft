@@ -28,7 +28,7 @@
 
 MockupCraft is a local Rust desktop application for creating carton mockups, adapting packaging templates, previewing board materials, and generating starter production geometry. It is designed for graphic designers who need client-ready carton images without uploading artwork or depending on a web service.
 
-The Windows download **v0.1.0** supports straight-tuck-end cartons. The workflow below describes **main**, which also supports open-top cartons and sleeves. Build from source to try these changes.
+The current Windows download supports straight-tuck-end cartons, open-top cartons and sleeves. It is unsigned: Windows SmartScreen may ask for confirmation.
 
 ## From artwork to proof
 
@@ -63,10 +63,12 @@ The Windows download **v0.1.0** supports straight-tuck-end cartons. The workflow
 
 ## Download
 
-Download the latest Windows portable package from [GitHub Releases](https://github.com/NibrasAz7/mockupcraft/releases), extract it, and run `mockupcraft.exe`.
+Download the current build from [GitHub Releases](https://github.com/NibrasAz7/mockupcraft/releases):
 
-> [!NOTE]
-> The first release is an unsigned portable Windows build. Windows SmartScreen may ask for confirmation before running it.
+- **`MockupCraft-*-Windows-x64-Setup.exe`** — per-user installer with a Start menu shortcut; it does not require administrator rights.
+- **`MockupCraft-*-Windows-x64-Portable.zip`** — extract and run `mockupcraft.exe` without installing.
+
+Verify downloads against the release checksums before use.
 
 ## Build from source
 
