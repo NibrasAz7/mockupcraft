@@ -3,9 +3,9 @@ use image::{ImageReader, Limits};
 use serde::{Deserialize, Serialize};
 use std::{io::Cursor, path::Path, sync::Arc};
 
-use crate::{Layer, MaterialPreset, Studio};
+use crate::{DiecutReference, Layer, MaterialPreset, Studio};
 
-pub const PROJECT_VERSION: u32 = 2;
+pub const PROJECT_VERSION: u32 = 3;
 const MAX_PROJECT_BYTES: usize = 384 * 1024 * 1024;
 const MAX_IMAGE_SIDE: u32 = 8192;
 
@@ -234,10 +234,16 @@ fn validate_scene_values(data: &StudioData) -> Result<(), String> {
     validate_range("corner radius", data.corner_radius, 0., 5.)?;
     validate_range("glue flap width", data.glue_flap_width, 0., 80.)?;
     validate_range("fold", data.fold as f64, 0., 1.)?;
+    if let Some(reference) = &data.diecut {
+        reference.validate()?;
+    }
     for (index, layer) in data.layers.iter().enumerate() {
         validate_range(&format!("artwork scale {index}"), layer.scale as f64, 0.05, 5.)?;
         for axis in layer.offset {
             validate_range("artwork offset", axis as f64, -10000., 10000.)?;
+        }
+        if let Some(angle) = layer.angle {
+            validate_range("artwork angle", angle as f64, -3600., 3600.)?;
         }
     }
     Ok(())
@@ -278,6 +284,8 @@ struct StudioData {
     fold: f32,
     #[serde(default = "default_material_key")]
     material: String,
+    #[serde(default)]
+    diecut: Option<DiecutReference>,
     layers: Vec<LayerData>,
 }
 
@@ -311,6 +319,7 @@ impl StudioData {
             measure_inside: scene.measure_inside,
             fold: scene.fold,
             material: scene.material.key().to_owned(),
+            diecut: scene.diecut.clone(),
             layers,
         })
     }
@@ -353,6 +362,7 @@ impl StudioData {
             fold: self.fold,
             material: MaterialPreset::from_key(&self.material)
                 .ok_or_else(|| format!("Project contains an unknown material: {}", self.material))?,
+            diecut: self.diecut,
         })
     }
 }
@@ -363,7 +373,10 @@ struct LayerData {
     image_png: Option<String>,
     scale: f32,
     offset: [f32; 2],
+    #[serde(default, skip_serializing)]
     turn: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    angle: Option<f32>,
 }
 
 impl LayerData {
@@ -385,7 +398,8 @@ impl LayerData {
             image_png,
             scale: layer.scale,
             offset: layer.offset,
-            turn: layer.turn,
+            turn: 0,
+            angle: Some(layer.angle),
         })
     }
 
@@ -421,7 +435,7 @@ impl LayerData {
             template: self.template,
             scale: self.scale,
             offset: self.offset,
-            turn: self.turn,
+            angle: self.angle.unwrap_or(self.turn as f32 * 90.),
         })
     }
 }

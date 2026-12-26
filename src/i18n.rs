@@ -52,6 +52,14 @@ pub fn tr(language: Language, key: &str) -> &str {
         "Base" => "القاعدة",
         "Place image..." => "وضع صورة...",
         "Wrap front onto right side" => "تمديد الواجهة إلى الجانب الأيمن",
+        "Import diecut PDF/SVG..." => "استيراد قالب قص PDF/SVG...",
+        "Diecut reference" => "مرجع قالب القص",
+        "Reference only / not folded geometry" => "مرجع بصري فقط / ليس هندسة طي تلقائية",
+        "Remove reference" => "إزالة المرجع",
+        "Reference scale" => "مقياس المرجع",
+        "Imported diecut reference" => "تم استيراد مرجع قالب القص",
+        "Artwork angle" => "زاوية التصميم",
+        "diecut reference only" => "مرجع قالب القص فقط",
         "Artwork scale" => "حجم التصميم",
         "Left" => "يسار",
         "Mid" => "وسط",
@@ -121,8 +129,8 @@ pub fn tr(language: Language, key: &str) -> &str {
         "Print resolution" => "دقة الطباعة",
         "Check bleed and edges" => "راجع امتداد الطباعة والحواف",
         "Entered sizes are inside measurements" => "المقاسات المدخلة داخلية",
-        "Drag to orbit   /   Scroll to zoom   /   Drop PNG or JPEG on a face" => {
-            "اسحب للتدوير   /   عجلة الفأرة للتقريب   /   أسقط PNG أو JPEG على وجه"
+        "Drag artwork on a face / Empty drag orbits / Ctrl+scroll scales / Shift+scroll rotates" => {
+            "اسحب التصميم على الوجه / السحب في الفراغ يدوّر الكاميرا / Ctrl+العجلة للحجم / Shift+العجلة للتدوير"
         }
         "Recovered autosaved work" => "تم استرجاع العمل المحفوظ تلقائياً",
         "Sample carton   /   Sora Coffee" => "علبة مثال   /   قهوة سورا",

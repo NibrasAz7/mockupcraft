@@ -38,6 +38,17 @@ enum DielineFormat {
     Pdf,
 }
 
+#[derive(Clone, Copy)]
+enum ArtworkDrag {
+    Move { offset: [f32; 2], start: Pos2 },
+    Scale { scale: f32, distance: f32 },
+    Rotate { angle: f32, pointer: f32 },
+}
+
+fn cross2(a: Vec2, b: Vec2) -> f32 {
+    a.x * b.y - a.y * b.x
+}
+
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -88,6 +99,7 @@ struct App {
     template_brand: String,
     template_product: String,
     template_previews: HashMap<usize, TextureHandle>,
+    artwork_drag: Option<ArtworkDrag>,
 }
 
 fn section(ui: &mut Ui, language: Language, label: &str) {
@@ -184,6 +196,230 @@ fn save_language(language: Language) {
     let _ = std::fs::write(language_file(), code);
 }
 
+
+struct ArtworkOverlay {
+    transform: mockupcraft::ArtworkTransform,
+    corners: Vec<Pos2>,
+    outline: Vec<Pos2>,
+    rotate_anchor: Option<Pos2>,
+    rotate_handle: Option<Pos2>,
+}
+
+fn clip_polygon_vertical(points: &[[f32; 2]], boundary: f32, keep_greater: bool) -> Vec<[f32; 2]> {
+    if points.is_empty() {
+        return Vec::new();
+    }
+    let inside = |point: [f32; 2]| if keep_greater { point[0] >= boundary } else { point[0] <= boundary };
+    let mut output = Vec::new();
+    let mut previous = *points.last().unwrap();
+    let mut previous_inside = inside(previous);
+    for current in points.iter().copied() {
+        let current_inside = inside(current);
+        if current_inside != previous_inside {
+            let delta = current[0] - previous[0];
+            if delta.abs() > 1e-6 {
+                let t = (boundary - previous[0]) / delta;
+                output.push([boundary, previous[1] + (current[1] - previous[1]) * t]);
+            }
+        }
+        if current_inside {
+            output.push(current);
+        }
+        previous = current;
+        previous_inside = current_inside;
+    }
+    output
+}
+
+fn artwork_overlay(
+    scene: &Studio,
+    active: usize,
+    face: &mockupcraft::Face,
+    rect: Rect,
+    edge: f32,
+) -> Option<ArtworkOverlay> {
+    let transform = scene.artwork_transform(active)?;
+    let size = vec2(transform.face_size[0], transform.face_size[1]);
+    let project = |mm: [f32; 2]| {
+        let uv = vec2(mm[0] / size.x, mm[1] / size.y);
+        rect.min + (face.origin + face.across * uv.x + face.down * uv.y) * edge
+    };
+    let seam = if scene.wrap && scene.layer_id(active) == 0 {
+        match active {
+            0 => Some((transform.face_size[0], false)),
+            1 => Some((0., true)),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let in_visible_plane = |mm: [f32; 2]| {
+        seam.is_none_or(|(boundary, keep_greater)| {
+            if keep_greater { mm[0] >= boundary - 0.001 } else { mm[0] <= boundary + 0.001 }
+        })
+    };
+    let outline_mm = seam.map_or_else(
+        || transform.polygon.to_vec(),
+        |(boundary, keep_greater)| clip_polygon_vertical(&transform.polygon, boundary, keep_greater),
+    );
+    let outline = outline_mm.iter().map(|mm| project(*mm)).collect::<Vec<_>>();
+    let corners = transform
+        .polygon
+        .iter()
+        .filter(|mm| in_visible_plane(**mm))
+        .map(|mm| project(*mm))
+        .collect::<Vec<_>>();
+    let top_mm = [
+        (transform.polygon[0][0] + transform.polygon[1][0]) * 0.5,
+        (transform.polygon[0][1] + transform.polygon[1][1]) * 0.5,
+    ];
+    let (rotate_anchor, rotate_handle) = if in_visible_plane(top_mm) {
+        let top = project(top_mm);
+        let first = project(transform.polygon[0]);
+        let second = project(transform.polygon[1]);
+        let along = second - first;
+        let mut outward = if along.length_sq() > 0.01 {
+            vec2(along.y, -along.x).normalized()
+        } else {
+            vec2(0., -1.)
+        };
+        if outward.dot(face.down) > 0. {
+            outward = -outward;
+        }
+        (Some(top), Some(top + outward * 30.))
+    } else {
+        (None, None)
+    };
+    Some(ArtworkOverlay {
+        transform,
+        corners,
+        outline,
+        rotate_anchor,
+        rotate_handle,
+    })
+}
+
+fn face_point_mm(
+    face: &mockupcraft::Face,
+    transform: &mockupcraft::ArtworkTransform,
+    pointer: Pos2,
+    rect: Rect,
+    edge: f32,
+) -> Option<Vec2> {
+    let uv = face.uv((pointer - rect.min) / edge)?;
+    Some(vec2(
+        uv.x * transform.face_size[0],
+        uv.y * transform.face_size[1],
+    ))
+}
+
+fn face_point_mm_unclamped(
+    face: &mockupcraft::Face,
+    transform: &mockupcraft::ArtworkTransform,
+    pointer: Pos2,
+    rect: Rect,
+    edge: f32,
+) -> Option<Vec2> {
+    let delta = (pointer - rect.min) / edge - face.origin;
+    let det = cross2(face.across, face.down);
+    if det.abs() <= 0.000001 {
+        return None;
+    }
+    let u = cross2(delta, face.down) / det;
+    let v = cross2(face.across, delta) / det;
+    Some(vec2(
+        u * transform.face_size[0],
+        v * transform.face_size[1],
+    ))
+}
+
+fn begin_artwork_drag(
+    scene: &Studio,
+    active: usize,
+    face: &mockupcraft::Face,
+    pointer: Pos2,
+    rect: Rect,
+    edge: f32,
+) -> Option<ArtworkDrag> {
+    let overlay = artwork_overlay(scene, active, face, rect, edge)?;
+    let transform = &overlay.transform;
+    let point = face_point_mm_unclamped(face, transform, pointer, rect, edge)?;
+    let center = Vec2::from(transform.center);
+    if let Some(rotate_handle) = overlay.rotate_handle
+        && pointer.distance(rotate_handle) <= 15.
+    {
+        let delta = point - center;
+        return (delta.length_sq() > 0.01).then_some(ArtworkDrag::Rotate {
+            angle: scene.layers[scene.layer_id(active)].angle,
+            pointer: delta.y.atan2(delta.x).to_degrees(),
+        });
+    }
+    if overlay.corners.iter().any(|corner| pointer.distance(*corner) <= 14.) {
+        let distance = (point - center).length();
+        return (distance > 0.1).then_some(ArtworkDrag::Scale {
+            scale: scene.layers[scene.layer_id(active)].scale,
+            distance,
+        });
+    }
+    // Once a face is the active artwork container, dragging anywhere on that
+    // face moves the layer. This matches the Photoshop/Illustrator move-tool
+    // model and avoids forcing designers to hunt for visible ink pixels. Handle
+    // drags may leave the trim bounds, but a plain move still starts only on
+    // the face itself so empty canvas space remains available for orbiting.
+    face_point_mm(face, transform, pointer, rect, edge).map(|_| ArtworkDrag::Move {
+        offset: scene.layers[scene.layer_id(active)].offset,
+        start: pointer,
+    })
+}
+
+
+fn reference_color(kind: mockupcraft::ReferenceKind) -> Color32 {
+    match kind {
+        mockupcraft::ReferenceKind::Cut => Color32::from_rgba_unmultiplied(255, 55, 65, 220),
+        mockupcraft::ReferenceKind::Crease => Color32::from_rgba_unmultiplied(35, 210, 125, 210),
+        mockupcraft::ReferenceKind::Bleed => Color32::from_rgba_unmultiplied(220, 65, 220, 180),
+        mockupcraft::ReferenceKind::Safe => Color32::from_rgba_unmultiplied(255, 178, 45, 190),
+        mockupcraft::ReferenceKind::Glue => Color32::from_rgba_unmultiplied(75, 145, 255, 170),
+        mockupcraft::ReferenceKind::Dimension => Color32::from_rgba_unmultiplied(170, 176, 184, 130),
+        mockupcraft::ReferenceKind::Other => Color32::from_rgba_unmultiplied(95, 205, 255, 160),
+    }
+}
+
+fn draw_diecut_reference(ui: &Ui, area: Rect, reference: &mockupcraft::DiecutReference, language: Language) {
+    let usable = vec2((area.width() - 8.).max(1.), (area.height() - 8.).max(1.));
+    let base = (usable.x / reference.width as f32).min(usable.y / reference.height as f32);
+    let zoom = base * reference.scale as f32;
+    let center = area.center() + vec2(reference.offset[0] as f32 * base, reference.offset[1] as f32 * base);
+    let origin = center - vec2(reference.width as f32, reference.height as f32) * zoom * 0.5;
+    let painter = ui.painter().with_clip_rect(area);
+    for path in &reference.paths {
+        let mut points = path
+            .points
+            .iter()
+            .map(|point| origin + vec2(point[0] as f32, point[1] as f32) * zoom)
+            .collect::<Vec<_>>();
+        if path.closed && points.first() != points.last()
+            && let Some(first) = points.first().copied()
+        {
+            points.push(first);
+        }
+        if points.len() > 1 {
+            let color = path.color.map_or_else(
+                || reference_color(path.kind),
+                |[r, g, b]| Color32::from_rgba_unmultiplied(r, g, b, 225),
+            );
+            painter.add(egui::Shape::line(points, (0.85, color)));
+        }
+    }
+    painter.text(
+        area.left_top() + vec2(5., 12.),
+        egui::Align2::LEFT_CENTER,
+        tr(language, "diecut reference only"),
+        egui::FontId::monospace(9.5),
+        Color32::from_rgba_unmultiplied(95, 205, 255, 210),
+    );
+}
+
 impl App {
     fn new() -> Self {
         let recovered = recovery_file()
@@ -226,6 +462,7 @@ impl App {
             template_brand: String::new(),
             template_product: String::new(),
             template_previews: HashMap::new(),
+            artwork_drag: None,
         }
     }
     fn set_language(&mut self, language: Language) {
@@ -421,6 +658,34 @@ impl App {
                 self.status = format!("Placed artwork on {}", face_name(self.language, self.active));
             }
             Err(e) => self.status = e,
+        }
+    }
+
+    fn import_diecut(&mut self, path: &Path) {
+        let result = std::fs::metadata(path)
+            .map_err(|e| format!("Cannot open diecut reference: {e}"))
+            .and_then(|metadata| {
+                if metadata.len() as usize > mockupcraft::MAX_REFERENCE_FILE_BYTES {
+                    Err("Diecut reference files are limited to 20 MB.".into())
+                } else {
+                    std::fs::read(path).map_err(|e| format!("Cannot open diecut reference: {e}"))
+                }
+            })
+            .and_then(|bytes| {
+                let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("diecut");
+                let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or("");
+                mockupcraft::DiecutReference::from_bytes(name, extension, &bytes)
+            });
+        match result {
+            Ok(reference) => {
+                self.status = format!(
+                    "{} {} / {:.1} x {:.1} mm",
+                    tr(self.language, "Imported diecut reference"),
+                    reference.name, reference.width, reference.height
+                );
+                self.scene.diecut = Some(reference);
+            }
+            Err(error) => self.status = error,
         }
     }
     fn export_dieline(&mut self, kind: DielineFormat) {
@@ -666,10 +931,18 @@ impl App {
             }
             let r = Rect::from_min_size(start + vec2(x, y) * k, self.scene.face_size(id) * k);
             let response = ui
-                .interact(r, ui.scope_id().with(id), Sense::click())
+                .interact(r, ui.scope_id().with(id), Sense::click_and_drag())
                 .on_hover_text(face_name(self.language, id));
             if response.clicked() {
                 self.active = id;
+            }
+            if response.dragged() && id == self.active {
+                let layer_id = self.scene.layer_id(id);
+                if self.scene.layers[layer_id].image.is_some() {
+                    let motion = response.drag_delta() / k;
+                    self.scene.layers[layer_id].offset[0] += motion.x;
+                    self.scene.layers[layer_id].offset[1] += motion.y;
+                }
             }
             ui.painter().image(
                 self.flat[id].id(),
@@ -706,6 +979,9 @@ impl App {
                     }
                 }
             }
+        }
+        if let Some(reference) = self.scene.diecut.as_ref().filter(|reference| reference.visible) {
+            draw_diecut_reference(ui, area, reference, self.language);
         }
     }
     fn artwork(&mut self, ui: &mut Ui) {
@@ -794,6 +1070,53 @@ impl App {
             .on_hover_text(
                 "Uses one image across both faces. Turn off to restore the separate side artwork.",
             );
+        localized_horizontal(ui, lang, |ui| {
+            if ui.button(tr(lang, "Import diecut PDF/SVG...")).clicked()
+                && let Some(path) = FileDialog::new()
+                    .add_filter("Diecut reference", &["pdf", "svg"])
+                    .pick_file()
+            {
+                self.import_diecut(&path);
+            }
+            if let Some(reference) = &mut self.scene.diecut {
+                ui.checkbox(&mut reference.visible, tr(lang, "Diecut reference"));
+            }
+        });
+        if self.scene.diecut.is_some() {
+            let mut remove = false;
+            ui.collapsing(tr(lang, "Diecut reference"), |ui| {
+                if let Some(reference) = &mut self.scene.diecut {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} / {:.1} x {:.1} mm",
+                            reference.name, reference.width, reference.height
+                        ))
+                        .color(MUTED),
+                    );
+                    ui.add(
+                        egui::Label::new(RichText::new(tr(lang, "Reference only / not folded geometry")).color(ACCENT)).wrap(),
+                    );
+                    ui.add(Slider::new(&mut reference.scale, 0.2..=4.).logarithmic(true).suffix("x").text(tr(lang, "Reference scale")));
+                    localized_horizontal(ui, lang, |ui| {
+                        for axis in 0..2 {
+                            ui.label(["X", "Y"][axis]);
+                            ui.add(
+                                DragValue::new(&mut reference.offset[axis])
+                                    .speed(0.3)
+                                    .range(-1000.0..=1000.)
+                                    .suffix(" mm"),
+                            );
+                        }
+                    });
+                    if ui.button(tr(lang, "Remove reference")).clicked() {
+                        remove = true;
+                    }
+                }
+            });
+            if remove {
+                self.scene.diecut = None;
+            }
+        }
         let id = self.scene.layer_id(self.active);
         if let Some(source) = self.scene.layers[id].template.clone() {
             let key = ui
@@ -949,8 +1272,20 @@ impl App {
                 });
             }
             localized_horizontal(ui, lang, |ui| {
+                ui.label(tr(lang, "Artwork angle"));
+                ui.add(
+                    DragValue::new(&mut layer.angle)
+                        .speed(0.5)
+                        .range(-3600.0..=3600.)
+                        .suffix("°"),
+                );
+                if ui.small_button("0°").clicked() {
+                    layer.angle = 0.;
+                }
+            });
+            localized_horizontal(ui, lang, |ui| {
                 if ui.button(tr(lang, "Rotate 90")).clicked() {
-                    layer.turn = (layer.turn + 1) % 4;
+                    layer.angle = (layer.angle + 90.).rem_euclid(360.);
                 }
                 if ui.button(tr(lang, "Fit")).clicked() {
                     *layer = Layer {
@@ -965,7 +1300,7 @@ impl App {
             });
         });
         if let Some((axis, edge)) = alignment {
-            self.scene.align(id, axis, edge);
+            self.scene.align(self.active, axis, edge);
         }
         ui.separator();
         localized_horizontal(ui, lang, |ui| {
@@ -1290,14 +1625,86 @@ impl App {
         {
             self.active = face;
         }
+        if response.drag_started()
+            && let Some(origin) = ui.input(|input| input.pointer.press_origin())
+            && rect.contains(origin)
+        {
+            let uv = (origin - rect.min) / edge;
+            if let Some(face) = self.scene.pick(uv.x, uv.y) {
+                self.active = face;
+            }
+        }
+        let active_face = self
+            .scene
+            .faces()
+            .into_iter()
+            .find(|face| face.id == self.active);
+        if self.artwork_drag.is_none()
+            && response.dragged()
+            && let Some(face) = active_face
+            && let Some(origin) = ui.input(|input| input.pointer.press_origin())
+        {
+            self.artwork_drag = begin_artwork_drag(&self.scene, self.active, &face, origin, rect, edge);
+        }
         if response.dragged() {
-            let delta = response.drag_delta();
-            self.scene.yaw = (self.scene.yaw - delta.x * 0.4 + 180.).rem_euclid(360.) - 180.;
-            self.scene.pitch = (self.scene.pitch + delta.y * 0.35).clamp(-90., 90.);
+            if let (Some(drag), Some(face), Some(position)) =
+                (self.artwork_drag, active_face, response.interact_pointer_pos())
+                && let Some(overlay) = artwork_overlay(&self.scene, self.active, &face, rect, edge)
+                && let Some(point) = face_point_mm_unclamped(&face, &overlay.transform, position, rect, edge)
+            {
+                let layer_id = self.scene.layer_id(self.active);
+                let layer = &mut self.scene.layers[layer_id];
+                match drag {
+                    ArtworkDrag::Move { offset, start } => {
+                        let delta = (position - start) / edge;
+                        let det = cross2(face.across, face.down);
+                        if det.abs() > 0.000001 {
+                            let duv = vec2(
+                                cross2(delta, face.down) / det,
+                                cross2(face.across, delta) / det,
+                            );
+                            layer.offset = [
+                                offset[0] + duv.x * overlay.transform.face_size[0],
+                                offset[1] + duv.y * overlay.transform.face_size[1],
+                            ];
+                        }
+                    }
+                    ArtworkDrag::Scale { scale, distance } => {
+                        let center = Vec2::from(overlay.transform.center);
+                        let ratio = (point - center).length() / distance.max(0.1);
+                        layer.scale = (scale * ratio).clamp(0.05, 5.);
+                    }
+                    ArtworkDrag::Rotate { angle, pointer } => {
+                        let center = Vec2::from(overlay.transform.center);
+                        let delta = point - center;
+                        if delta.length_sq() > 0.01 {
+                            let current = delta.y.atan2(delta.x).to_degrees();
+                            let change = (current - pointer + 180.).rem_euclid(360.) - 180.;
+                            layer.angle = (angle + change).clamp(-3600., 3600.);
+                        }
+                    }
+                }
+            } else {
+                let delta = response.drag_delta();
+                self.scene.yaw = (self.scene.yaw - delta.x * 0.4 + 180.).rem_euclid(360.) - 180.;
+                self.scene.pitch = (self.scene.pitch + delta.y * 0.35).clamp(-90., 90.);
+            }
+        }
+        if response.drag_stopped() {
+            self.artwork_drag = None;
         }
         if response.hovered() {
-            let wheel = ui.input(|i| i.smooth_scroll_delta.y);
-            self.scene.zoom = (self.scene.zoom * (wheel * 0.002).exp()).clamp(0.4, 2.5);
+            let (wheel, ctrl, shift) = ui.input(|i| {
+                (i.smooth_scroll_delta.y, i.modifiers.ctrl || i.modifiers.mac_cmd, i.modifiers.shift)
+            });
+            let layer_id = self.scene.layer_id(self.active);
+            if ctrl && hovered == Some(self.active) && self.scene.layers[layer_id].image.is_some() {
+                self.scene.layers[layer_id].scale = (self.scene.layers[layer_id].scale * (wheel * 0.002).exp()).clamp(0.05, 5.);
+            } else if shift && hovered == Some(self.active) && self.scene.layers[layer_id].image.is_some() {
+                self.scene.layers[layer_id].angle = (self.scene.layers[layer_id].angle + wheel * 0.05).clamp(-3600., 3600.);
+            } else {
+                self.scene.zoom = (self.scene.zoom * (wheel * 0.002).exp()).clamp(0.4, 2.5);
+            }
         }
         if let Some(path) = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_owned())) {
             if let Some(face) = hovered {
@@ -1333,11 +1740,29 @@ impl App {
                 Color32::WHITE,
             );
         }
-        if let Some(face) = self.scene.faces().iter().find(|f| f.id == self.active) {
+        if let Some(face) = self.scene.faces().iter().find(|f| f.id == self.active).copied() {
             let outline = face.corners().map(|v| rect.min + v * edge);
             ui.painter()
                 .with_clip_rect(rect)
                 .add(egui::Shape::closed_line(outline.to_vec(), (1.5, ACCENT)));
+            if let Some(overlay) = artwork_overlay(&self.scene, self.active, &face, rect, edge) {
+                let painter = ui.painter().with_clip_rect(rect);
+                if overlay.outline.len() > 1 {
+                    painter.add(egui::Shape::closed_line(
+                        overlay.outline.clone(),
+                        (1.4, Color32::from_rgb(95, 205, 255)),
+                    ));
+                }
+                for corner in overlay.corners {
+                    painter.circle_filled(corner, 4.2, Color32::from_rgb(95, 205, 255));
+                    painter.circle_stroke(corner, 4.2, (1., INK));
+                }
+                if let (Some(anchor), Some(rotate_handle)) = (overlay.rotate_anchor, overlay.rotate_handle) {
+                    painter.line_segment([anchor, rotate_handle], (1.2, Color32::from_rgb(95, 205, 255)));
+                    painter.circle_filled(rotate_handle, 5.2, ACCENT);
+                    painter.circle_stroke(rotate_handle, 5.2, (1., INK));
+                }
+            }
         }
     }
 }
@@ -1518,7 +1943,7 @@ impl eframe::App for App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(tr(
                             self.language,
-                            "Drag to orbit   /   Scroll to zoom   /   Drop PNG or JPEG on a face",
+                            "Drag artwork on a face / Empty drag orbits / Ctrl+scroll scales / Shift+scroll rotates",
                         ));
                     });
                 });

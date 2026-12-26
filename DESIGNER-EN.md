@@ -16,7 +16,7 @@ Mark each feature **Essential**, **Useful** or **Can wait**, and add any notes. 
 |---|---|---|---|
 | 01 | ✅ | Choose a carton and enter width, depth and height with a diagram showing each measurement. | |
 | 02 | ✅ | Drag artwork from my computer onto the front, side or lid, or choose it from my files, without uploading it. | |
-| 03 | ✅ | Move, resize, rotate and align artwork to edges without stretching my logo. | |
+| 03 | ✅ | Move artwork directly on the carton or flat view, resize it from corner handles, rotate it from the rotation handle, and align it to edges without stretching my logo. Keyboard-style Ctrl/Shift + scroll adjustments are also available. | |
 | 04 | ✅ | Wrap one design from the front onto the side and check that lines meet across the corner. | |
 | 05 | ✅ | See the flat design alongside the carton. Select a face in either view and see it highlighted in both. | |
 | 06 | ✅ | Turn and zoom in on the carton to check Arabic and English lettering on the lid, back and sides. | |
@@ -43,7 +43,7 @@ Mark each feature **Essential**, **Useful** or **Can wait**, and add any notes. 
 |---|---|---|---|
 | 17 | ◐ | Choose a sleeve or open-top carton. Mailers, trays, envelopes, hang tags and custom stickers are still pending. | |
 | 18 | ☐ | Wrap labels around cans or bottles, check the seam and try designs on flexible pouches. | |
-| 19 | ☐ | Bring in a printer's cutting layout and mark the folds to preview the package before approval. | |
+| 19 | ◐ | Import a PDF or SVG cutting layout as a scalable, colour-preserving visual reference over the flat view. **It does not yet reconstruct the package or fold automatically; fold/panel assignment is still needed.** | |
 | 20 | ✅ | Save a supported solid shape as STL for 3D printing, without colours or graphics. **The current STL is a solid blank carton form.** | |
 | 21 | ◐ | Use the application interface in Arabic or English, with Arabic lettering and mirrored side panels. **Panels and controls are mirrored; detailed right-to-left text editing and mixed Arabic/English strings need further review.** | |
 | 22 | ✅ | Save and reuse printer settings including board and crease correction per panel. Check the cutting contour and warnings. Confirm values with the printer. | |

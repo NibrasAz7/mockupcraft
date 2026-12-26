@@ -2,6 +2,7 @@ use eframe::egui::{Vec2, vec2};
 use image::{ImageFormat, Rgba, RgbaImage};
 use std::{io::Cursor, sync::Arc};
 
+mod diecut_import;
 mod dieline;
 mod fold;
 mod lettering;
@@ -10,6 +11,7 @@ mod production;
 mod project;
 mod solid;
 mod template;
+pub use diecut_import::{DiecutReference, MAX_REFERENCE_FILE_BYTES, ReferenceKind, ReferencePath};
 pub use dieline::{DiecutOptions, Dieline};
 pub use fold::{FoldPanel, FoldSurface, panels_for, straight_tuck_panels};
 pub use material::{MaterialPreset, MaterialSpec};
@@ -28,7 +30,7 @@ pub struct Layer {
     pub image: Option<Arc<RgbaImage>>,
     pub scale: f32,
     pub offset: [f32; 2],
-    pub turn: usize,
+    pub angle: f32,
 }
 impl Default for Layer {
     fn default() -> Self {
@@ -37,9 +39,18 @@ impl Default for Layer {
             image: None,
             scale: 1.,
             offset: [0.; 2],
-            turn: 0,
+            angle: 0.,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArtworkTransform {
+    /// Artwork centre in millimetres on the visible face.
+    pub center: [f32; 2],
+    /// Top-left, top-right, bottom-right and bottom-left in the artwork's own orientation.
+    pub polygon: [[f32; 2]; 4],
+    pub face_size: [f32; 2],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,6 +87,7 @@ pub struct Studio {
     pub measure_inside: bool,
     pub fold: f32,
     pub material: MaterialPreset,
+    pub diecut: Option<DiecutReference>,
 }
 
 impl Default for Studio {
@@ -104,12 +116,14 @@ impl Default for Studio {
             measure_inside: false,
             fold: 1.,
             material: MaterialPreset::default(),
+            diecut: None,
         }
     }
 }
 
 // Orthographic projection keeps every face affine. Picking and rendering
 // share the inverse transform, including when viewing the back or base.
+#[derive(Clone, Copy)]
 pub struct Face {
     pub id: usize,
     pub origin: Vec2,
@@ -130,7 +144,7 @@ impl Face {
             self.origin + self.down,
         ]
     }
-    fn uv(&self, p: Vec2) -> Option<Vec2> {
+    pub fn uv(&self, p: Vec2) -> Option<Vec2> {
         let d = p - self.origin;
         let det = cross(self.across, self.down);
         let u = cross(d, self.down) / det;
@@ -170,11 +184,13 @@ impl Studio {
         size
     }
     fn fit(layer: &Layer, img: &RgbaImage, size: Vec2) -> (Vec2, f32) {
-        let rotated = if layer.turn % 2 == 1 {
-            vec2(img.height() as f32, img.width() as f32)
-        } else {
-            vec2(img.width() as f32, img.height() as f32)
-        };
+        let radians = layer.angle.to_radians();
+        let (sin, cos) = radians.sin_cos();
+        let size_px = vec2(img.width() as f32, img.height() as f32);
+        let rotated = vec2(
+            size_px.x * cos.abs() + size_px.y * sin.abs(),
+            size_px.x * sin.abs() + size_px.y * cos.abs(),
+        );
         (
             rotated,
             (size.x / rotated.x).min(size.y / rotated.y) * layer.scale,
@@ -253,6 +269,39 @@ impl Studio {
         layer.offset = [0.; 2];
         true
     }
+
+    pub fn artwork_transform(&self, face: usize) -> Option<ArtworkTransform> {
+        let id = self.layer_id(face);
+        let layer = &self.layers[id];
+        let image = layer.image.as_ref()?;
+        let print_size = self.print_area(id);
+        let face_size = self.face_size(face);
+        let (_, fit) = Self::fit(layer, image, print_size);
+        let image_size = vec2(image.width() as f32, image.height() as f32);
+        let radians = layer.angle.to_radians();
+        let (sin, cos) = radians.sin_cos();
+        let mut center = print_size * 0.5 + Vec2::from(layer.offset);
+        if self.wrap && face == 1 {
+            center.x -= self.dimensions[0] as f32;
+        }
+        let rotate = |q: Vec2| vec2(cos * q.x - sin * q.y, sin * q.x + cos * q.y);
+        let half = image_size * fit * 0.5;
+        let polygon = [
+            vec2(-half.x, -half.y),
+            vec2(half.x, -half.y),
+            half,
+            vec2(-half.x, half.y),
+        ]
+        .map(|q| {
+            let p = center + rotate(q);
+            [p.x, p.y]
+        });
+        Some(ArtworkTransform {
+            center: [center.x, center.y],
+            polygon,
+            face_size: [face_size.x, face_size.y],
+        })
+    }
     pub fn artwork_print_check(&self, face: usize) -> Option<ArtworkPrintCheck> {
         let id = self.layer_id(face);
         let layer = &self.layers[id];
@@ -313,12 +362,12 @@ impl Studio {
         let image_size = vec2(img.width() as f32, img.height() as f32);
         let (_, fit) = Self::fit(layer, img, size);
         let q = (p - size * 0.5 - Vec2::from(layer.offset)) / fit;
-        let src = match layer.turn % 4 {
-            1 => vec2(q.y, -q.x),
-            2 => -q,
-            3 => vec2(-q.y, q.x),
-            _ => q,
-        } + image_size * 0.5;
+        let radians = layer.angle.to_radians();
+        let (sin, cos) = radians.sin_cos();
+        // Invert the clockwise rotation used to present the artwork. Positive
+        // angles therefore turn the image clockwise on the face, matching the
+        // visual direction a designer sees while dragging its rotation handle.
+        let src = vec2(cos * q.x + sin * q.y, -sin * q.x + cos * q.y) + image_size * 0.5;
         if src.x < 0. || src.y < 0. || src.x >= image_size.x || src.y >= image_size.y {
             return substrate;
         }

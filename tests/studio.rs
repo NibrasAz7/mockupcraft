@@ -2,6 +2,45 @@ use image::{Rgba, RgbaImage};
 use mockupcraft::{MaterialPreset, Studio};
 
 
+
+
+#[test]
+fn positive_artwork_angle_turns_the_image_clockwise() {
+    let mut image = RgbaImage::new(20, 10);
+    for x in 0..20 {
+        for y in 0..10 {
+            image.put_pixel(x, y, Rgba(if x < 10 { [255, 0, 0, 255] } else { [0, 0, 255, 255] }));
+        }
+    }
+    let mut scene = Studio::default();
+    scene.place(0, image);
+    scene.layers[0].angle = 90.;
+    assert_eq!(scene.paper(0, 0.5, 0.51), [0, 0, 255]);
+    assert_eq!(scene.paper(0, 0.5, 0.49), [255, 0, 0]);
+}
+
+#[test]
+fn artwork_transform_reports_clockwise_rotated_bounds_in_face_millimetres() {
+    let mut scene = Studio::default();
+    scene.place(0, RgbaImage::from_pixel(20, 10, Rgba([255, 0, 0, 255])));
+    scene.layers[0].angle = 90.;
+    let transform = scene.artwork_transform(0).unwrap();
+    assert_eq!(transform.face_size, [100., 160.]);
+    assert!((transform.center[0] - 50.).abs() < 0.001);
+    assert!((transform.center[1] - 80.).abs() < 0.001);
+    assert!(transform.polygon[1][1] > transform.center[1]);
+    assert!(transform.polygon[0][0] > transform.center[0]);
+}
+
+#[test]
+fn artwork_transform_uses_wrapped_right_face_coordinates() {
+    let mut scene = Studio { wrap: true, ..Default::default() };
+    scene.place(0, RgbaImage::from_pixel(20, 10, Rgba([255, 0, 0, 255])));
+    let transform = scene.artwork_transform(1).unwrap();
+    assert!((transform.center[0] + 20.).abs() < 0.001);
+    assert_eq!(transform.face_size, [60., 160.]);
+}
+
 #[test]
 fn material_presets_apply_visual_and_production_defaults() {
     let mut scene = Studio::default();
@@ -86,7 +125,7 @@ fn material_gallery_is_written_and_presets_are_visually_distinct() {
 fn rotated_art_can_be_aligned_to_a_physical_edge() {
     let mut s = Studio::default();
     s.place(0, RgbaImage::from_pixel(20, 40, Rgba([80, 100, 120, 255])));
-    s.layers[0].turn = 1;
+    s.layers[0].angle = 90.;
     s.align(0, 1, 1.);
     // 2:1 artwork on 100 x 160 mm face is 50 mm high after fitting.
     assert_eq!(s.layers[0].offset, [0., 55.]);
@@ -250,14 +289,48 @@ fn projects_saved_before_materials_default_to_coated_whiteboard() {
     assert_eq!(decoded.current_scene().material, MaterialPreset::SbsWhite);
 }
 
+
+
+#[test]
+fn diecut_reference_roundtrips_and_invalid_project_references_are_rejected() {
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" viewBox="0 0 100 50"><path d="M 0 0 L 100 0 L 100 50"/></svg>"#;
+    let reference = mockupcraft::DiecutReference::from_bytes("reference.svg", "svg", svg).unwrap();
+    let scene = Studio { diecut: Some(reference.clone()), ..Default::default() };
+    let encoded = mockupcraft::Project::from_scene(scene, 0).encode().unwrap();
+    let decoded = mockupcraft::Project::decode(&encoded).unwrap();
+    assert_eq!(decoded.current_scene().diecut, Some(reference));
+
+    let mut invalid: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    invalid["variants"][0]["scene"]["diecut"]["scale"] = serde_json::json!(0.0);
+    assert!(mockupcraft::Project::decode(&invalid.to_string()).is_err());
+}
+
+#[test]
+fn arbitrary_artwork_angles_roundtrip_and_legacy_quarter_turns_still_load() {
+    let mut scene = Studio::default();
+    scene.place(0, RgbaImage::from_pixel(2, 2, Rgba([1, 2, 3, 255])));
+    scene.layers[0].angle = 37.5;
+    let encoded = mockupcraft::Project::from_scene(scene, 0).encode().unwrap();
+    let decoded = mockupcraft::Project::decode(&encoded).unwrap();
+    assert_eq!(decoded.current_scene().layers[0].angle, 37.5);
+
+    let mut legacy: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    let layer = &mut legacy["variants"][0]["scene"]["layers"][0];
+    layer.as_object_mut().unwrap().remove("angle");
+    layer["turn"] = 1.into();
+    let decoded = mockupcraft::Project::decode(&legacy.to_string()).unwrap();
+    assert_eq!(decoded.current_scene().layers[0].angle, 90.);
+}
+
 #[test]
 fn project_decode_rejects_newer_versions_and_empty_variant_lists() {
     let mut scene = Studio::default();
     scene.place(0, RgbaImage::from_pixel(2, 2, Rgba([1, 2, 3, 255])));
     let project = mockupcraft::Project::from_scene(scene, 0);
     let encoded = project.encode().unwrap();
-    let newer = encoded.replace("\"version\": 2", "\"version\": 99");
-    assert!(mockupcraft::Project::decode(&newer).is_err());
+    let mut newer_value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    newer_value["version"] = 99.into();
+    assert!(mockupcraft::Project::decode(&newer_value.to_string()).is_err());
     let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
     value["variants"] = serde_json::json!([]);
     assert!(mockupcraft::Project::decode(&value.to_string()).is_err());

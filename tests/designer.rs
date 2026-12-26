@@ -81,7 +81,7 @@ fn wrapped_seam_is_not_a_trim_edge() {
     scene.layers[0].scale = 0.5;
     scene.layers[0].offset = [-20., 0.];
     assert!(!scene.artwork_print_check(0).unwrap().flagged[1]);
-    scene.layers[0].turn = 1;
+    scene.layers[0].angle = 90.;
     assert!(scene.fill_bleed(1));
     for id in [0, 1] {
         let check = scene.artwork_print_check(id).unwrap();

@@ -34,22 +34,24 @@ The current Windows download supports straight-tuck-end cartons, open-top carton
 
 1. Choose the construction before sizing the carton. Switching to a sleeve hides the lid and base without deleting their artwork.
 2. Choose **Templates**, type a brand and product in Arabic or Latin script, then apply. Select a face and open **Edit template layers** to adjust the text, palette or a movable circle/square badge. **Apply face** commits the draft; use **Save As** to keep the original project.
-3. Use **Centre and fill bleed** for a full-bleed image. It may crop the image. The flat view marks risky edges red and the safe area teal. **Edge distances** reports signed millimetres; negative values extend past trim. These checks measure the image rectangle, not transparent pixels or individual logos.
-4. Under **Printer profile**, save or load a named JSON file containing board, finish, thickness, margins, flap settings and a signed crease correction in millimetres per body panel. A +0.25 mm correction adds 1 mm across four panels without changing the product mockup. Use only values approved by your printer.
-5. **Export artwork SVG** saves the template source with live text and a vector badge over a raster background, before placement and lighting. Install Montserrat and Noto Sans Arabic for editing. **Print file** exports separate tooling geometry, not a combined artwork proof.
+3. Drag artwork directly on the carton or flat view. Use corner handles for uniform scale and the top handle for rotation; Ctrl/Shift + scroll provide the same adjustments. Empty canvas space still orbits the camera.
+4. Use **Centre and fill bleed** for a full-bleed image. It may crop the image. The flat view marks risky edges red and the safe area teal. **Edge distances** reports signed millimetres; negative values extend past trim. These checks measure the image rectangle, not transparent pixels or individual logos.
+5. Use **Import diecut PDF/SVG** to overlay an existing cutting layout as a scalable visual reference. It preserves simple vector stroke colours but remains reference-only geometry.
+6. Under **Printer profile**, save or load a named JSON file containing board, finish, thickness, margins, flap settings and a signed crease correction in millimetres per body panel. A +0.25 mm correction adds 1 mm across four panels without changing the product mockup. Use only values approved by your printer.
+7. **Export artwork SVG** saves the template source with live text and a vector badge over a raster background, before placement and lighting. Install Montserrat and Noto Sans Arabic for editing. **Print file** exports separate tooling geometry, not a combined artwork proof.
 
 > [!IMPORTANT]
-> Main reads v1 projects and writes v2 projects. Earlier builds cannot open v2. Built-in templates now save their settings and regenerate on open; imported PNG/JPEG artwork remains embedded. Older flattened artwork stays flat.
+> Main reads v1-v3 projects and writes v3 projects. Earlier builds cannot open v3. Built-in templates now save their settings and regenerate on open; imported PNG/JPEG artwork remains embedded. Older flattened artwork stays flat.
 
 ## Features
 
 | Area | Current capabilities |
 |---|---|
 | Carton mockups | Width/depth/height controls, interactive 3D orbit, camera presets, zoom, contact shadows, transparent or coloured backgrounds |
-| Artwork | PNG/JPEG placement, drag and drop onto faces, move/scale/rotate/fit/align controls, front-to-right-face wrapping |
+| Artwork | PNG/JPEG placement, drag and drop onto faces, direct on-carton move/scale/rotation handles, numeric fit/align controls, front-to-right-face wrapping |
 | Template studio | Eight curated offline packaging templates, carton size presets, brand/product text, selected-face or coordinated-carton application |
 | Materials | SBS whiteboard, natural kraft, recycled greyboard, premium black board and microflute kraft presets with visual and production defaults |
-| Production | Three dielines, gradual folding preview, thickness conversion, bleed, safe margins, flap clearance, corner radius and glue-flap controls |
+| Production | Three dielines, gradual folding preview, thickness conversion, bleed, safe margins, flap clearance, corner radius, glue-flap controls, and PDF/SVG diecut reference import |
 | Export | High-resolution PNG, SVG, DXF, tiled actual-size PDF and blank carton STL |
 | Projects | Versioned `.mcproj` files, named variants, undo, autosave recovery, saved camera views |
 | Interface | English and Arabic interface labels with mirrored RTL panel layout |
@@ -93,7 +95,7 @@ cargo test --locked --release
 cargo clippy --locked --release --all-targets -- -D warnings
 ```
 
-The current test suite covers carton rendering, project persistence, malformed project rejection, materials, templates, folding geometry, STL output, and SVG/DXF/PDF structural output.
+The current test suite covers carton rendering, project persistence, malformed project rejection, materials, templates, folding geometry, diecut-reference import, STL output, and SVG/DXF/PDF structural output.
 
 ## Production output
 
@@ -111,7 +113,8 @@ A representative straight-tuck-end SVG is available at [`docs/carton-dieline.svg
 - The Arabic/RTL interface is operational, but detailed text editing and mixed Arabic/English typography need further review.
 - Material ink behaviour is a visual approximation, not ICC/CMYK colour-managed proofing.
 - Specialty print processes such as white ink, foil, spot UV, embossing and debossing are not modelled.
-- Perforations, windows, sleeves, mailers, trays, bottles, cans and pouches are not implemented yet.
+- Imported PDF/SVG diecuts are scaled visual reference overlays only. PDF import reads the first page and simple vector paths; neither format is automatically reconstructed into foldable 3D geometry.
+- Perforations, windows, mailers, trays, bottles, cans and pouches are not implemented yet.
 
 ## Documentation
 
@@ -126,7 +129,7 @@ A representative straight-tuck-end SVG is available at [`docs/carton-dieline.svg
 
 - Mailers and trays, additional vector shapes and editable photo crops
 - Content-aware preflight and supplier-approved production profiles
-- Native installer packaging and interactive desktop testing beyond Windows
+- Interactive desktop testing beyond Windows
 
 ## Asset and attribution notes
 
