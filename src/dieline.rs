@@ -1,7 +1,8 @@
 pub type Point = [f64; 2];
 pub type Rect = [f64; 4];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DiecutOptions {
     pub stock_thickness: f64,
     pub bleed: f64,
@@ -34,6 +35,7 @@ pub struct DielineAnnotation {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dieline {
+    pub construction: crate::Construction,
     pub width: f64,
     pub height: f64,
     pub cut_paths: Vec<Vec<Point>>,
@@ -91,6 +93,26 @@ impl Dieline {
         height: f64,
         options: DiecutOptions,
     ) -> Result<Self, String> {
+        Self::for_construction(
+            width,
+            depth,
+            height,
+            options,
+            crate::Construction::StraightTuck,
+            0.,
+        )
+    }
+
+    pub(crate) fn for_construction(
+        width: f64,
+        depth: f64,
+        height: f64,
+        options: DiecutOptions,
+        construction: crate::Construction,
+        correction: f64,
+    ) -> Result<Self, String> {
+        let top = construction.has_face(4);
+        let bottom = construction.has_face(5);
         if !(10.0..=2000.0).contains(&width)
             || !(10.0..=2000.0).contains(&depth)
             || !(10.0..=2000.0).contains(&height)
@@ -115,12 +137,13 @@ impl Dieline {
 
         let stock = options.stock_thickness;
         let clearance = options.flap_clearance;
+        let nominal_depth = depth - correction;
         let glue = if options.glue_flap_width == 0. {
-            (depth * 0.35).clamp(12., 22.)
+            (nominal_depth * 0.35).clamp(12., 22.)
         } else {
             options.glue_flap_width
         };
-        let tuck = (depth * 0.55 - 2. * stock).max(12.);
+        let tuck = (nominal_depth * 0.55 - 2. * stock).max(12.);
         let dust = (tuck * 0.85).max(10.);
         let flap_depth = tuck.max(dust);
         if clearance * 2.5 >= width.min(depth) {
@@ -134,6 +157,9 @@ impl Dieline {
         let body_width = panel_widths.iter().sum::<f64>();
         let mut outline = vec![[0., 0.], [0., height]];
         for (index, panel_width) in panel_widths.into_iter().enumerate() {
+            if !top {
+                break;
+            }
             let x = panel_widths[..index].iter().sum::<f64>();
             let edge = if index % 2 == 0 {
                 tuck_flap_edge(x, height, panel_width, tuck, 1., clearance)
@@ -160,6 +186,9 @@ impl Dieline {
         push_distinct(&mut outline, [body_width, 0.]);
 
         for index in (0..panel_widths.len()).rev() {
+            if !bottom {
+                break;
+            }
             let panel_width = panel_widths[index];
             let x = panel_widths[..index].iter().sum::<f64>();
             let mut edge = if index % 2 == 0 {
@@ -188,8 +217,12 @@ impl Dieline {
         for (index, panel_width) in panel_widths.into_iter().enumerate() {
             panel_rects.push([x, 0., panel_width, height]);
             let inset = clearance.min(panel_width * 0.2);
-            fold_lines.push(([x + inset, 0.], [x + panel_width - inset, 0.]));
-            fold_lines.push(([x + inset, height], [x + panel_width - inset, height]));
+            if bottom {
+                fold_lines.push(([x + inset, 0.], [x + panel_width - inset, 0.]));
+            }
+            if top {
+                fold_lines.push(([x + inset, height], [x + panel_width - inset, height]));
+            }
             x += panel_width;
             if index < 3 {
                 fold_lines.push(([x, 0.], [x, height]));
@@ -207,7 +240,7 @@ impl Dieline {
 
         let margin = (options.bleed + 9.).max(12.);
         let shift_x = margin;
-        let shift_y = flap_depth + margin;
+        let shift_y = margin + if bottom { flap_depth } else { 0. };
         let shift = |p: Point| [p[0] + shift_x, p[1] + shift_y];
         for point in &mut cut_path {
             *point = shift(*point);
@@ -228,7 +261,7 @@ impl Dieline {
         }
 
         let sheet_width = body_width + glue + margin * 2.;
-        let sheet_height = height + flap_depth * 2. + margin * 2.;
+        let sheet_height = shift_y + height + margin + if top { flap_depth } else { 0. };
         let bleed_guides = panel_rects
             .iter()
             .map(|[x, y, w, h]| {
@@ -271,8 +304,14 @@ impl Dieline {
             DielineAnnotation {
                 position: [margin, margin * 0.72],
                 text: format!(
-                    "Sheet {:.1} x {:.1} mm / carton {:.1} x {:.1} x {:.1} mm",
-                    sheet_width, sheet_height, width, depth, height
+                    "{} / sheet {:.1} x {:.1} mm / panels {:.2} x {:.2} x {:.2} mm / pitch {:+.2} mm",
+                    construction.name(),
+                    sheet_width,
+                    sheet_height,
+                    width,
+                    depth,
+                    height,
+                    correction
                 ),
                 size: 2.4,
             },
@@ -295,7 +334,7 @@ impl Dieline {
         validate_geometry(sheet_width, sheet_height, &cut_paths, &fold_lines)?;
 
         let mut warnings = Vec::new();
-        if height < tuck * 1.5 {
+        if bottom && height < tuck * 1.5 {
             warnings.push("The carton is short relative to its tuck flaps; check the closure before production.".into());
         }
         if stock > width.min(depth) / 20. {
@@ -309,6 +348,7 @@ impl Dieline {
         }
 
         Ok(Self {
+            construction,
             width: sheet_width,
             height: sheet_height,
             cut_paths,
@@ -339,7 +379,7 @@ impl Dieline {
             out
         };
         let mut out = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{:.3}mm\" height=\"{:.3}mm\" viewBox=\"0 0 {:.3} {:.3}\">\n<title>MockupCraft straight tuck end production dieline</title>\n<desc>Actual-size straight-tuck-end dieline. Production layers: CUT, CREASE, GLUE, BLEED, SAFE, DIMENSIONS. Units are millimetres.</desc>\n<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{:.3}mm\" height=\"{:.3}mm\" viewBox=\"0 0 {:.3} {:.3}\">\n<title>MockupCraft production dieline</title>\n<desc>Actual-size dieline. Production layers: CUT, CREASE, GLUE, BLEED, SAFE, DIMENSIONS. Units are millimetres.</desc>\n<rect width=\"100%\" height=\"100%\" fill=\"white\"/>\n",
             self.width, self.height, self.width, self.height
         );
         out.push_str("<g id=\"DIMENSIONS\" data-production-layer=\"DIMENSIONS\" fill=\"none\" stroke=\"#333333\" stroke-width=\"0.18\">\n");

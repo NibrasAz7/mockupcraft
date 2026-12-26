@@ -79,7 +79,7 @@ fn templated_project_roundtrips_without_losing_coordinated_artwork() {
     apply_template(&mut scene, 0, 0, true, "Aster", "Roast").unwrap();
     let project = mockupcraft::Project::from_scene(scene.clone(), 0);
     let encoded = project.encode().unwrap();
-    assert!(encoded.len() < 96 * 1024 * 1024);
+    assert!(encoded.len() < 16 * 1024);
     let decoded = mockupcraft::Project::decode(&encoded).unwrap();
     let restored = decoded.current_scene();
     assert_eq!(restored.paper(0, 0.5, 0.8), scene.paper(0, 0.5, 0.8));

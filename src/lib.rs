@@ -3,22 +3,28 @@ use image::{ImageFormat, Rgba, RgbaImage};
 use std::{io::Cursor, sync::Arc};
 
 mod dieline;
-mod material;
 mod fold;
+mod lettering;
+mod material;
+mod production;
 mod project;
 mod solid;
 mod template;
 pub use dieline::{DiecutOptions, Dieline};
-pub use fold::{FoldPanel, FoldSurface, straight_tuck_panels};
+pub use fold::{FoldPanel, FoldSurface, panels_for, straight_tuck_panels};
 pub use material::{MaterialPreset, MaterialSpec};
+pub use production::Construction;
 pub use project::Project;
 pub use solid::solid_cuboid_stl;
-pub use template::{CARTON_PRESETS, TEMPLATES, apply_template, preview_image};
+pub use template::{
+    Badge, CARTON_PRESETS, TEMPLATES, TemplateLayers, apply_template, preview_image,
+};
 
 pub const FACES: [&str; 6] = ["Front", "Right", "Back", "Left", "Lid", "Base"];
 
 #[derive(Clone, PartialEq)]
 pub struct Layer {
+    pub template: Option<TemplateLayers>,
     pub image: Option<Arc<RgbaImage>>,
     pub scale: f32,
     pub offset: [f32; 2],
@@ -27,6 +33,7 @@ pub struct Layer {
 impl Default for Layer {
     fn default() -> Self {
         Self {
+            template: None,
             image: None,
             scale: 1.,
             offset: [0.; 2],
@@ -37,12 +44,17 @@ impl Default for Layer {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArtworkPrintCheck {
+    /// Left, right, top, bottom. Positive means inside the trim.
+    pub insets: [f32; 4],
+    pub flagged: [bool; 4],
     pub dpi: f32,
     pub edge_issues: usize,
 }
 
 #[derive(Clone, PartialEq)]
 pub struct Studio {
+    pub construction: Construction,
+    pub crease_allowance: f64,
     pub dimensions: [f64; 3],
     pub layers: [Layer; 6],
     pub yaw: f32,
@@ -69,6 +81,8 @@ pub struct Studio {
 impl Default for Studio {
     fn default() -> Self {
         Self {
+            construction: Construction::default(),
+            crease_allowance: 0.,
             dimensions: [100., 60., 160.],
             layers: Default::default(),
             yaw: 32.,
@@ -222,6 +236,23 @@ impl Studio {
         }
         dimensions
     }
+    pub fn fill_bleed(&mut self, face: usize) -> bool {
+        let id = self.layer_id(face);
+        let size = self.print_area(id);
+        let layer = &mut self.layers[id];
+        let Some(image) = &layer.image else {
+            return false;
+        };
+        let (pixels, fit) = Self::fit(layer, image, size);
+        let required = (size + Vec2::splat(2. * self.bleed as f32)) / pixels;
+        let scale = required.max_elem() / (fit / layer.scale);
+        if scale > 5. {
+            return false;
+        }
+        layer.scale = scale;
+        layer.offset = [0.; 2];
+        true
+    }
     pub fn artwork_print_check(&self, face: usize) -> Option<ArtworkPrintCheck> {
         let id = self.layer_id(face);
         let layer = &self.layers[id];
@@ -239,23 +270,23 @@ impl Studio {
             min.x -= shift;
             max.x -= shift;
         }
-        let insets = [
-            min.x,
-            face_size.x - max.x,
-            min.y,
-            face_size.y - max.y,
-        ];
-        let edge_issues = insets
-            .into_iter()
-            .filter(|inset| {
-                (0. ..=self.safe_margin as f32).contains(inset)
-                    || (*inset < 0. && -*inset < self.bleed as f32)
-            })
-            .count();
-        Some(ArtworkPrintCheck { dpi, edge_issues })
+        let insets = [min.x, face_size.x - max.x, min.y, face_size.y - max.y];
+        let mut flagged =
+            insets.map(|n| n > -(self.bleed as f32) + 0.001 && n <= self.safe_margin as f32);
+        if self.wrap && face <= 1 {
+            flagged[1 - face] = false;
+        }
+        let edge_issues = flagged.iter().filter(|&&b| b).count();
+        Some(ArtworkPrintCheck {
+            dpi,
+            edge_issues,
+            insets,
+            flagged,
+        })
     }
     pub fn place(&mut self, face: usize, image: RgbaImage) {
         let id = self.layer_id(face);
+        self.layers[id].template = None;
         self.layers[id].image = Some(Arc::new(image));
     }
     pub fn face_size(&self, id: usize) -> Vec2 {
@@ -328,6 +359,9 @@ impl Studio {
     }
 
     pub fn faces(&self) -> Vec<Face> {
+        self.projected_faces(false)
+    }
+    fn projected_faces(&self, interior: bool) -> Vec<Face> {
         if self.fold < 0.999 {
             return Vec::new();
         }
@@ -350,13 +384,15 @@ impl Studio {
         .into_iter()
         .enumerate()
         .filter_map(|(id, (axis, across, down, light))| {
-            (cross(across, down) > 1e-8).then_some(Face {
-                id,
-                origin: Vec2::splat(0.5) + (axis - across - down) * 0.5,
-                across,
-                down,
-                brightness: 0.76 + 0.24 * light,
-            })
+            let area = cross(across, down);
+            (self.construction.has_face(id) && if interior { area < -1e-8 } else { area > 1e-8 })
+                .then_some(Face {
+                    id,
+                    origin: Vec2::splat(0.5) + (axis - across - down) * 0.5,
+                    across,
+                    down,
+                    brightness: 0.76 + 0.24 * light,
+                })
         })
         .collect()
     }
@@ -380,7 +416,13 @@ impl Studio {
         if self.shadow && self.pitch >= 0. {
             self.ground_shadow(&mut out, &faces);
         }
-        for face in faces {
+        let inside = if self.construction.has_face(4) {
+            vec![]
+        } else {
+            self.projected_faces(true)
+        };
+        for face in inside.into_iter().chain(faces) {
+            let interior = cross(face.across, face.down) < 0.;
             let corners = face.corners();
             let min = corners.into_iter().fold(Vec2::splat(1.), Vec2::min) * n;
             let max = corners.into_iter().fold(Vec2::ZERO, Vec2::max) * n;
@@ -388,6 +430,12 @@ impl Studio {
                 for x in min.x as u32..size.min(max.x.ceil() as u32) {
                     let p = vec2(x as f32 + 0.5, y as f32 + 0.5) / n;
                     if let Some(uv) = face.uv(p) {
+                        if interior {
+                            let [r, g, b] =
+                                self.material.spec().surface.map(|c| (c as f32 * 0.6) as u8);
+                            out[(x, y)] = Rgba([r, g, b, 255]);
+                            continue;
+                        }
                         let ink = self.paper(face.id, uv.x, uv.y);
                         let sheen = if self.satin {
                             35. * (1. - (uv.x + 0.3 * uv.y - 0.5 - self.light / 150.).abs() * 3.)

@@ -1,5 +1,7 @@
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
+use ab_glyph::{Font, point};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{Rgba, RgbaImage, imageops};
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::{Layer, Studio};
@@ -247,85 +249,248 @@ fn shade_bottom(img: &mut RgbaImage, start: f32, color: [u8; 3], strength: f32) 
     }
 }
 
-fn fonts() -> Option<(FontRef<'static>, FontRef<'static>)> {
-    Some((
-        FontRef::try_from_slice(FONT_BOLD).ok()?,
-        FontRef::try_from_slice(FONT_REGULAR).ok()?,
-    ))
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TemplateLayers {
+    pub name: String,
+    pub aspect: f32,
+    pub brand: String,
+    pub product: String,
+    pub accent: [u8; 3],
+    pub primary: [u8; 3],
+    pub paper: [u8; 3],
+    pub badge: Badge,
+    pub center: [f32; 2],
+    pub radius: f32,
 }
 
-fn clean_label(input: &str, fallback: &str, max_chars: usize) -> String {
-    let value = input.trim();
-    let value = if value.is_empty() || !value.is_ascii() { fallback } else { value };
-    value
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '&' | '-' | '+' | '.'))
-        .take(max_chars)
-        .collect::<String>()
-        .to_uppercase()
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Badge {
+    None,
+    Circle,
+    Square,
 }
 
-fn measure(font: &FontRef<'_>, size: f32, text: &str, tracking: f32) -> f32 {
-    let scaled = font.as_scaled(PxScale::from(size));
-    let mut width = 0.;
-    for c in text.chars() {
-        width += scaled.h_advance(font.glyph_id(c)) + tracking;
+impl TemplateLayers {
+    fn new(spec: &TemplateSpec, aspect: f32, brand: &str, product: &str) -> Self {
+        Self {
+            name: spec.name.into(),
+            aspect,
+            brand: if brand.trim().is_empty() {
+                spec.fallback_brand
+            } else {
+                brand
+            }
+            .into(),
+            product: if product.trim().is_empty() {
+                spec.fallback_product
+            } else {
+                product
+            }
+            .into(),
+            accent: spec.accent,
+            primary: spec.primary,
+            paper: spec.paper,
+            badge: Badge::None,
+            center: [0.18, 0.18],
+            radius: 0.09,
+        }
     }
-    (width - tracking).max(0.)
+
+    fn spec(&self) -> Result<TemplateSpec, String> {
+        let mut spec = *TEMPLATES
+            .iter()
+            .find(|t| t.name == self.name)
+            .ok_or("Unknown template")?;
+        if !(0.01..=500.).contains(&self.aspect)
+            || !(0.01..=0.5).contains(&self.radius)
+            || self.center.iter().any(|n| !(0.0..=1.).contains(n))
+            || self.brand.len() > 512
+            || self.product.len() > 512
+        {
+            return Err("Invalid template layer settings".into());
+        }
+        spec.primary = self.primary;
+        spec.paper = self.paper;
+        spec.accent = self.accent;
+        Ok(spec)
+    }
+
+    fn badge_geometry(&self, img: &RgbaImage) -> [f32; 3] {
+        [
+            self.center[0] * img.width() as f32,
+            self.center[1] * img.height() as f32,
+            self.radius * img.width().min(img.height()) as f32,
+        ]
+    }
+
+    pub fn render(&self, face: usize) -> Result<RgbaImage, String> {
+        let (mut img, labels) = compose_face(
+            &self.spec()?,
+            self.aspect,
+            role_for_face(face),
+            &self.brand,
+            &self.product,
+            1600,
+        );
+        for label in labels {
+            label.paint(&mut img);
+        }
+        let [x, y, r] = self.badge_geometry(&img);
+        match self.badge {
+            Badge::None => (),
+            Badge::Circle => fill_circle(&mut img, x, y, r, self.accent, 1.),
+            Badge::Square => fill_rect(
+                &mut img,
+                (x - r) as i32,
+                (y - r) as i32,
+                (x + r) as i32,
+                (y + r) as i32,
+                self.accent,
+                1.,
+            ),
+        }
+        Ok(img)
+    }
+
+    /// Source artwork, independent of placement, board and lighting.
+    pub fn artwork_svg(&self, face: usize) -> Result<String, String> {
+        let (img, labels) = compose_face(
+            &self.spec()?,
+            self.aspect,
+            role_for_face(face),
+            &self.brand,
+            &self.product,
+            1600,
+        );
+        let (w, h) = img.dimensions();
+        let mut png = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut png, image::ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        let data = STANDARD.encode(png.into_inner());
+        let mut svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}"><image id="background" width="{w}" height="{h}" href="data:image/png;base64,{data}"/>"#
+        );
+        for label in labels {
+            let text = label
+                .text
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect::<String>()
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            let [red, green, blue] = label.color;
+            let (id, weight) = if label.bold {
+                ("brand", 700)
+            } else {
+                ("product", 400)
+            };
+            let rtl = unicode_bidi::BidiInfo::new(&text, None)
+                .paragraphs
+                .first()
+                .is_some_and(|p| p.level.is_rtl());
+            let direction = if rtl { "rtl" } else { "ltr" };
+            let font = if label.bold { FONT_BOLD } else { FONT_REGULAR };
+            let (_, fit) = crate::lettering::layout(
+                label.text,
+                font,
+                label.size,
+                label.tracking,
+                label.max_width,
+            );
+            let spacing = if text.is_ascii() {
+                label.tracking * fit
+            } else {
+                0.
+            };
+            let font_size = 0.82 * label.size * fit;
+            svg.push_str(&format!(r#"<text id="{id}" x="{}" y="{}" text-anchor="middle" direction="{direction}" font-family="Montserrat, Noto Sans Arabic, sans-serif" font-weight="{weight}" font-size="{font_size}" letter-spacing="{spacing}" fill="rgb({red},{green},{blue})">{text}</text>"#,label.center_x,label.baseline));
+        }
+        let [x, y, r] = self.badge_geometry(&img);
+        let [red, green, blue] = self.accent;
+        let fill = format!("rgb({red},{green},{blue})");
+        match self.badge {
+            Badge::None => (),
+            Badge::Circle => svg.push_str(&format!(
+                r#"<circle id="badge" cx="{x}" cy="{y}" r="{r}" fill="{fill}"/>"#
+            )),
+            Badge::Square => svg.push_str(&format!(
+                r#"<rect id="badge" x="{}" y="{}" width="{}" height="{}" fill="{fill}"/>"#,
+                x - r,
+                y - r,
+                r * 2.,
+                r * 2.
+            )),
+        }
+        svg.push_str("</svg>");
+        Ok(svg)
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_text(
-    img: &mut RgbaImage,
-    font: &FontRef<'_>,
-    text: &str,
+impl Studio {
+    pub fn set_template_layers(
+        &mut self,
+        face: usize,
+        recipe: TemplateLayers,
+    ) -> Result<(), String> {
+        let id = self.layer_id(face);
+        let image = recipe.render(id)?;
+        self.layers[id].image = Some(Arc::new(image));
+        self.layers[id].template = Some(recipe);
+        Ok(())
+    }
+}
+
+struct Label<'a> {
+    bold: bool,
+    text: &'a str,
     center_x: f32,
     baseline: f32,
     size: f32,
     tracking: f32,
     max_width: f32,
     color: [u8; 3],
-) {
-    if text.is_empty() {
-        return;
-    }
-    let mut size = size;
-    for _ in 0..8 {
-        if measure(font, size, text, tracking) <= max_width || size < 8. {
-            break;
+}
+
+impl Label<'_> {
+    fn paint(&self, img: &mut RgbaImage) {
+        let Self {
+            bold,
+            text,
+            center_x,
+            baseline,
+            size,
+            tracking,
+            max_width,
+            color,
+        } = *self;
+        let font = if bold { FONT_BOLD } else { FONT_REGULAR };
+        for (font, mut glyph) in crate::lettering::layout(text, font, size, tracking, max_width).0 {
+            glyph.position += point(center_x, baseline);
+            if let Some(outlined) = font.outline_glyph(glyph) {
+                let bounds = outlined.px_bounds();
+                outlined.draw(|gx, gy, coverage| {
+                    blend(
+                        img,
+                        bounds.min.x as i32 + gx as i32,
+                        bounds.min.y as i32 + gy as i32,
+                        color,
+                        coverage,
+                    );
+                });
+            }
         }
-        size *= 0.9;
-    }
-    let scaled = font.as_scaled(PxScale::from(size));
-    let mut x = center_x - measure(font, size, text, tracking) * 0.5;
-    for c in text.chars() {
-        let id = font.glyph_id(c);
-        let glyph = id.with_scale_and_position(PxScale::from(size), point(x, baseline));
-        if let Some(outlined) = font.outline_glyph(glyph) {
-            let bounds = outlined.px_bounds();
-            outlined.draw(|gx, gy, coverage| {
-                blend(
-                    img,
-                    bounds.min.x as i32 + gx as i32,
-                    bounds.min.y as i32 + gy as i32,
-                    color,
-                    coverage,
-                );
-            });
-        }
-        x += scaled.h_advance(id) + tracking;
     }
 }
 
-fn draw_centered_pair(
+fn draw_centered_pair<'a>(
     img: &mut RgbaImage,
-    brand: &str,
-    product: &str,
+    brand: &'a str,
+    product: &'a str,
     center_y: f32,
     color: [u8; 3],
     accent: [u8; 3],
-) {
-    let Some((bold, regular)) = fonts() else { return };
+) -> Vec<Label<'a>> {
     let w = img.width() as f32;
     let unit = w.min(img.height() as f32);
     fill_rect(
@@ -337,28 +502,48 @@ fn draw_centered_pair(
         accent,
         0.95,
     );
-    draw_text(img, &bold, brand, w * 0.5, center_y + unit * 0.05, unit * 0.105, unit * 0.012, w * 0.82, color);
-    draw_text(img, &regular, product, w * 0.5, center_y + unit * 0.18, unit * 0.04, unit * 0.008, w * 0.78, color);
+    vec![
+        Label {
+            bold: true,
+            text: brand,
+            center_x: w * 0.5,
+            baseline: center_y + unit * 0.05,
+            size: unit * 0.105,
+            tracking: unit * 0.012,
+            max_width: w * 0.82,
+            color,
+        },
+        Label {
+            bold: false,
+            text: product,
+            center_x: w * 0.5,
+            baseline: center_y + unit * 0.18,
+            size: unit * 0.04,
+            tracking: unit * 0.008,
+            max_width: w * 0.78,
+            color,
+        },
+    ]
 }
 
-pub fn compose_face(
+fn compose_face<'a>(
     spec: &TemplateSpec,
     aspect: f32,
     role: TemplateRole,
-    brand_input: &str,
-    product_input: &str,
+    brand_input: &'a str,
+    product_input: &'a str,
     max_side: u32,
-) -> RgbaImage {
+) -> (RgbaImage, Vec<Label<'a>>) {
     let (width, height) = dimensions_for_aspect(aspect, max_side);
     let photo = decode_photo(spec);
     let mut img = cover_resize(&photo, width, height);
     let w = width as f32;
     let h = height as f32;
     let unit = w.min(h);
-    let brand = clean_label(brand_input, spec.fallback_brand, 14);
-    let product = clean_label(product_input, spec.fallback_product, 24);
+    let brand = brand_input.trim();
+    let product = product_input.trim();
 
-    match role {
+    let labels = match role {
         TemplateRole::Front => match spec.style {
             TemplateStyle::BoldBand => {
                 shade_bottom(&mut img, 0.42, spec.primary, 0.55);
@@ -367,22 +552,52 @@ pub fn compose_face(
                 fill_rect(&mut img, 0, band as i32, width as i32, (band + unit * 0.015) as i32, spec.accent, 0.95);
                 fill_circle(&mut img, w * 0.82, band, unit * 0.13, spec.accent, 0.88);
                 fill_circle(&mut img, w * 0.82, band, unit * 0.085, spec.primary, 0.48);
-                draw_centered_pair(&mut img, &brand, &product, h * 0.72, spec.paper, spec.accent);
+                draw_centered_pair(&mut img, brand, product, h * 0.72, spec.paper, spec.accent)
             }
             TemplateStyle::Editorial => {
                 let band = h * 0.48;
                 fill_rect(&mut img, 0, band as i32, width as i32, height as i32, spec.paper, 0.98);
                 fill_rect(&mut img, 0, band as i32, (w * 0.075) as i32, height as i32, spec.primary, 0.96);
                 fill_circle(&mut img, w * 0.83, band, unit * 0.15, spec.accent, 0.82);
-                draw_centered_pair(&mut img, &brand, &product, h * 0.69, spec.primary, spec.accent);
+                draw_centered_pair(
+                    &mut img,
+                    brand,
+                    product,
+                    h * 0.69,
+                    spec.primary,
+                    spec.accent,
+                )
             }
             TemplateStyle::Minimal => {
                 shade_bottom(&mut img, 0.35, spec.primary, 0.38);
                 let y0 = h * 0.56;
                 let y1 = h * 0.86;
-                fill_rect(&mut img, (w * 0.06) as i32, y0 as i32, (w * 0.94) as i32, y1 as i32, spec.paper, 0.84);
-                fill_rect(&mut img, (w * 0.06) as i32, y0 as i32, (w * 0.075) as i32, y1 as i32, spec.accent, 0.96);
-                draw_centered_pair(&mut img, &brand, &product, h * 0.70, spec.primary, spec.accent);
+                fill_rect(
+                    &mut img,
+                    (w * 0.06) as i32,
+                    y0 as i32,
+                    (w * 0.94) as i32,
+                    y1 as i32,
+                    spec.paper,
+                    0.84,
+                );
+                fill_rect(
+                    &mut img,
+                    (w * 0.06) as i32,
+                    y0 as i32,
+                    (w * 0.075) as i32,
+                    y1 as i32,
+                    spec.accent,
+                    0.96,
+                );
+                draw_centered_pair(
+                    &mut img,
+                    brand,
+                    product,
+                    h * 0.70,
+                    spec.primary,
+                    spec.accent,
+                )
             }
             TemplateStyle::Nature => {
                 shade_bottom(&mut img, 0.28, spec.primary, 0.55);
@@ -391,29 +606,61 @@ pub fn compose_face(
                 let band = h * 0.62;
                 fill_rect(&mut img, 0, band as i32, width as i32, height as i32, spec.primary, 0.72);
                 fill_rect(&mut img, 0, band as i32, width as i32, (band + unit * 0.012) as i32, spec.accent, 0.92);
-                draw_centered_pair(&mut img, &brand, &product, h * 0.76, spec.paper, spec.accent);
+                draw_centered_pair(&mut img, brand, product, h * 0.76, spec.paper, spec.accent)
             }
         },
         TemplateRole::Side => {
             fill_rect(&mut img, 0, 0, width as i32, height as i32, spec.primary, 0.72);
             fill_rect(&mut img, 0, 0, (w * 0.13).max(4.) as i32, height as i32, spec.accent, 0.95);
             fill_rect(&mut img, (w * 0.78) as i32, 0, width as i32, height as i32, spec.primary, 0.34);
-            if let Some((bold, regular)) = fonts() {
-                draw_text(&mut img, &bold, &brand, w * 0.55, h * 0.18, unit * 0.11, unit * 0.008, w * 0.75, spec.paper);
-                draw_text(&mut img, &regular, &product, w * 0.55, h * 0.29, unit * 0.048, unit * 0.006, w * 0.72, spec.paper);
-            }
             fill_rect(&mut img, (w * 0.30) as i32, (h * 0.84) as i32, (w * 0.70) as i32, (h * 0.84 + unit * 0.015) as i32, spec.accent, 0.9);
+            vec![
+                Label {
+                    bold: true,
+                    text: brand,
+                    center_x: w * 0.55,
+                    baseline: h * 0.18,
+                    size: unit * 0.11,
+                    tracking: unit * 0.008,
+                    max_width: w * 0.75,
+                    color: spec.paper,
+                },
+                Label {
+                    bold: false,
+                    text: product,
+                    center_x: w * 0.55,
+                    baseline: h * 0.29,
+                    size: unit * 0.048,
+                    tracking: unit * 0.006,
+                    max_width: w * 0.72,
+                    color: spec.paper,
+                },
+            ]
         }
         TemplateRole::Lid => {
             fill_rect(&mut img, 0, 0, width as i32, height as i32, spec.paper, 0.78);
             fill_circle(&mut img, w * 0.50, h * 0.50, unit * 0.34, spec.accent, 0.76);
-            fill_circle(&mut img, w * 0.50, h * 0.50, unit * 0.24, spec.primary, 0.80);
-            if let Some((bold, _)) = fonts() {
-                draw_text(&mut img, &bold, &brand, w * 0.5, h * 0.54, unit * 0.11, unit * 0.01, w * 0.72, spec.paper);
-            }
+            fill_circle(
+                &mut img,
+                w * 0.50,
+                h * 0.50,
+                unit * 0.24,
+                spec.primary,
+                0.80,
+            );
+            vec![Label {
+                bold: true,
+                text: brand,
+                center_x: w * 0.5,
+                baseline: h * 0.54,
+                size: unit * 0.11,
+                tracking: unit * 0.01,
+                max_width: w * 0.72,
+                color: spec.paper,
+            }]
         }
-    }
-    img
+    };
+    (img, labels)
 }
 
 fn role_for_face(face: usize) -> TemplateRole {
@@ -438,23 +685,21 @@ pub fn apply_template(
     product: &str,
 ) -> Option<&'static str> {
     let spec = TEMPLATES.get(template_index)?;
+    if !full_carton && !scene.construction.has_face(active_face) {
+        return None;
+    }
     if !full_carton && active_face == 1 && scene.wrap {
         scene.wrap = false;
     }
     let faces: &[usize] = if full_carton { &[0, 1, 2, 3, 4] } else { &[active_face] };
     for &face in faces {
-        if face >= 6 {
+        if !scene.construction.has_face(face) {
             continue;
         }
-        let image = compose_face(
-            spec,
-            aspect_for_face(scene, face),
-            role_for_face(face),
-            brand,
-            product,
-            1600,
-        );
+        let recipe = TemplateLayers::new(spec, aspect_for_face(scene, face), brand, product);
+        let image = recipe.render(face).ok()?;
         scene.layers[face] = Layer {
+            template: Some(recipe),
             image: Some(Arc::new(image)),
             ..Default::default()
         };
@@ -467,12 +712,16 @@ pub fn apply_template(
 
 pub fn preview_image(template_index: usize, max_side: u32) -> Option<RgbaImage> {
     let spec = TEMPLATES.get(template_index)?;
-    Some(compose_face(
+    let (mut image, labels) = compose_face(
         spec,
         0.68,
         TemplateRole::Front,
         spec.fallback_brand,
         spec.fallback_product,
         max_side,
-    ))
+    );
+    for label in labels {
+        label.paint(&mut image);
+    }
+    Some(image)
 }

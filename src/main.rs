@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 use image::{ImageReader, Limits, RgbaImage};
 use mockupcraft::{
-    CARTON_PRESETS, Dieline, EditHistory, Layer, MaterialPreset, Project, Studio, TEMPLATES,
+    Badge, CARTON_PRESETS, EditHistory, Layer, MaterialPreset, Project, Studio, TEMPLATES,
     solid_cuboid_stl,
 };
 mod i18n;
@@ -154,6 +154,8 @@ fn load_art(path: &Path) -> Result<RgbaImage, String> {
 fn mockupcraft_dir() -> PathBuf {
     let root = std::env::var("APPDATA")
         .map(PathBuf::from)
+        .or_else(|_| std::env::var("XDG_CONFIG_HOME").map(PathBuf::from))
+        .or_else(|_| std::env::var("HOME").map(|home| PathBuf::from(home).join(".config")))
         .unwrap_or_else(|_| std::env::temp_dir());
     root.join("MockupCraft")
 }
@@ -444,13 +446,7 @@ impl App {
             self.status = format!("Choose a .{extension} filename.");
             return;
         }
-        let dimensions = self.scene.production_dimensions();
-        match Dieline::straight_tuck_end_with_options(
-            dimensions[0],
-            dimensions[1],
-            dimensions[2],
-            self.scene.diecut_options(),
-        ) {
+        match self.scene.dieline() {
             Ok(dieline) => {
                 let bytes = match kind {
                     DielineFormat::Svg => dieline.svg().into_bytes(),
@@ -665,6 +661,9 @@ impl App {
             }
         }
         for (id, (x, y)) in offsets.into_iter().enumerate() {
+            if !self.scene.construction.has_face(id) {
+                continue;
+            }
             let r = Rect::from_min_size(start + vec2(x, y) * k, self.scene.face_size(id) * k);
             let response = ui
                 .interact(r, ui.scope_id().with(id), Sense::click())
@@ -684,10 +683,43 @@ impl App {
                 ui.painter()
                     .rect_stroke(r, 0, (3., ACCENT), StrokeKind::Inside);
             }
+            if let Some(check) = self.scene.artwork_print_check(id) {
+                let safe = r.shrink(k * self.scene.safe_margin as f32);
+                if id == self.active && safe.is_positive() {
+                    ui.painter().rect_stroke(
+                        safe,
+                        0,
+                        (1., Color32::from_rgb(33, 188, 171)),
+                        StrokeKind::Inside,
+                    );
+                }
+                let edges = [
+                    [r.left_top(), r.left_bottom()],
+                    [r.right_top(), r.right_bottom()],
+                    [r.left_top(), r.right_top()],
+                    [r.left_bottom(), r.right_bottom()],
+                ];
+                for (edge, flag) in edges.into_iter().zip(check.flagged) {
+                    if flag {
+                        ui.painter()
+                            .line_segment(edge, (2., Color32::from_rgb(255, 65, 90)));
+                    }
+                }
+            }
         }
     }
     fn artwork(&mut self, ui: &mut Ui) {
         let lang = self.language;
+        egui::ComboBox::from_id_salt("construction")
+            .selected_text(tr(lang, self.scene.construction.name()))
+            .show_ui(ui, |ui| {
+                for kind in mockupcraft::Construction::ALL {
+                    ui.selectable_value(&mut self.scene.construction, kind, tr(lang, kind.name()));
+                }
+            });
+        if !self.scene.construction.has_face(self.active) {
+            self.active = 0;
+        }
         section(ui, lang, tr(lang, "CARTON   /   OUTSIDE SIZE"));
         localized_horizontal(ui, lang, |ui| {
             let (r, _) = ui.allocate_exact_size(vec2(83., 108.), Sense::hover());
@@ -737,12 +769,16 @@ impl App {
         let previous = self.active;
         self.layout_map(ui);
         localized_horizontal(ui, lang, |ui| {
-            egui::ComboBox::from_id_salt("face").width(84.).show_index(
-                ui,
-                &mut self.active,
-                6,
-                |i| face_name(self.language, i),
-            );
+            egui::ComboBox::from_id_salt("face")
+                .width(84.)
+                .selected_text(face_name(lang, self.active))
+                .show_ui(ui, |ui| {
+                    for id in 0..6 {
+                        if self.scene.construction.has_face(id) {
+                            ui.selectable_value(&mut self.active, id, face_name(lang, id));
+                        }
+                    }
+                });
             if ui.button(tr(lang, "Place image...")).clicked()
                 && let Some(path) = FileDialog::new()
                     .add_filter("Artwork", &["png", "jpg", "jpeg"])
@@ -759,6 +795,90 @@ impl App {
                 "Uses one image across both faces. Turn off to restore the separate side artwork.",
             );
         let id = self.scene.layer_id(self.active);
+        if let Some(source) = self.scene.layers[id].template.clone() {
+            let key = ui
+                .scope_id()
+                .with(("template-editor", self.project.current_variant(), id));
+            let mut edit = ui
+                .data_mut(|data| {
+                    data.get_temp::<(mockupcraft::TemplateLayers, mockupcraft::TemplateLayers)>(key)
+                })
+                .filter(|(original, _)| original == &source)
+                .map_or_else(|| source.clone(), |(_, draft)| draft);
+            ui.collapsing(tr(lang, "Edit template layers"), |ui| {
+                for (label, text) in [("Brand", &mut edit.brand), ("Product", &mut edit.product)] {
+                    if id >= 4 && label == "Product" {
+                        continue;
+                    }
+                    ui.label(tr(lang, label));
+                    ui.add(
+                        egui::TextEdit::singleline(text)
+                            .char_limit(100)
+                            .desired_width(185.),
+                    );
+                }
+                ui.horizontal(|ui| {
+                    for (label, color) in [
+                        ("Primary", &mut edit.primary),
+                        ("Paper", &mut edit.paper),
+                        ("Accent", &mut edit.accent),
+                    ] {
+                        ui.color_edit_button_srgb(color)
+                            .on_hover_text(tr(lang, label));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    for (badge, label) in [
+                        (Badge::None, "No badge"),
+                        (Badge::Circle, "Circle"),
+                        (Badge::Square, "Square"),
+                    ] {
+                        ui.selectable_value(&mut edit.badge, badge, tr(lang, label));
+                    }
+                });
+                if edit.badge != Badge::None {
+                    ui.add(Slider::new(&mut edit.center[0], 0.0..=1.).text("X"));
+                    ui.add(Slider::new(&mut edit.center[1], 0.0..=1.).text("Y"));
+                    ui.add(Slider::new(&mut edit.radius, 0.01..=0.5).text("R"));
+                }
+                if ui.button(tr(lang, "Apply face")).clicked() {
+                    edit.aspect = self.scene.face_size(id).x / self.scene.face_size(id).y;
+                    if let Err(e) = self.scene.set_template_layers(id, edit.clone()) {
+                        self.status = e;
+                    }
+                }
+                if ui.small_button(tr(lang, "Reset draft")).clicked() {
+                    edit = source.clone();
+                }
+                if ui.button(tr(lang, "Export artwork SVG")).clicked()
+                    && let Some(path) = FileDialog::new()
+                        .add_filter("SVG", &["svg"])
+                        .set_file_name("artwork.svg")
+                        .save_file()
+                {
+                    self.status = if path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+                    {
+                        edit.artwork_svg(id)
+                            .and_then(|svg| {
+                                craft_atomic::atomic_write(&path, svg.as_bytes())
+                                    .map_err(|e| e.to_string())
+                            })
+                            .map_or_else(|e| e, |_| path.display().to_string())
+                    } else {
+                        "Choose an .svg filename.".into()
+                    };
+                }
+            });
+            ui.data_mut(|data| data.insert_temp(key, (source, edit)));
+        }
+        if self.scene.layers[id].image.is_some()
+            && ui.button(tr(lang, "Centre and fill bleed")).clicked()
+            && !self.scene.fill_bleed(self.active)
+        {
+            self.status = tr(lang, "Bleed requires more than 5x scale").into();
+        }
         let print_check = self.scene.artwork_print_check(self.active);
         let mut alignment = None;
         let layer = &mut self.scene.layers[id];
@@ -772,6 +892,23 @@ impl App {
                     .suffix("x"),
             );
             if let Some(check) = print_check {
+                ui.collapsing(tr(lang, "Edge distances"), |ui| {
+                    ui.label(tr(
+                        lang,
+                        "Red: check edge. Teal: safe area. Negative: beyond trim.",
+                    ));
+                    for (i, key) in ["Left", "Right", "Top", "Base"].iter().enumerate() {
+                        let color = if check.flagged[i] {
+                            Color32::LIGHT_RED
+                        } else {
+                            MUTED
+                        };
+                        ui.colored_label(
+                            color,
+                            format!("{}: {:+.2} mm", tr(lang, key), check.insets[i]),
+                        );
+                    }
+                });
                 let low = check.dpi < 240.;
                 let label = if low { "Low print resolution" } else { "Print resolution" };
                 ui.label(
@@ -818,6 +955,7 @@ impl App {
                 if ui.button(tr(lang, "Fit")).clicked() {
                     *layer = Layer {
                         image: layer.image.clone(),
+                        template: layer.template.clone(),
                         ..Default::default()
                     };
                 }
@@ -873,7 +1011,43 @@ impl App {
             }
         });
         ui.separator();
-        section(ui, lang, tr(lang, "PRINT FILE   /   STRAIGHT TUCK END"));
+        section(ui, lang, tr(lang, "Print file"));
+        ui.collapsing(tr(lang, "Printer profile"), |ui| {
+            ui.label(tr(lang, "Crease correction per panel"));
+            ui.add(
+                DragValue::new(&mut self.scene.crease_allowance)
+                    .range(-3.0..=3.)
+                    .speed(0.01)
+                    .suffix(" mm"),
+            );
+            localized_horizontal(ui, lang, |ui| {
+                if ui.button(tr(lang, "Save profile")).clicked()
+                    && let Some(path) = FileDialog::new().set_file_name("printer.json").save_file()
+                {
+                    self.status = if path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                    {
+                        self.scene
+                            .printer_profile()
+                            .and_then(|bytes| {
+                                craft_atomic::atomic_write(&path, &bytes).map_err(|e| e.to_string())
+                            })
+                            .map_or_else(|e| e, |_| path.display().to_string())
+                    } else {
+                        "Choose a .json filename.".into()
+                    };
+                }
+                if ui.button(tr(lang, "Load profile")).clicked()
+                    && let Some(path) = FileDialog::new().add_filter("JSON", &["json"]).pick_file()
+                {
+                    self.status = std::fs::read(&path)
+                        .map_err(|e| e.to_string())
+                        .and_then(|bytes| self.scene.load_printer_profile(&bytes))
+                        .map_or_else(|e| e, |_| path.display().to_string());
+                }
+            });
+        });
         localized_horizontal(ui, lang, |ui| {
             ui.label(tr(lang, "Paper thickness"));
             ui.add(
@@ -931,13 +1105,7 @@ impl App {
             ui.label(tr(lang, "0 = automatic"))
                 .on_hover_text(tr(lang, "Manufacturing defaults are a starting point. Confirm clearance, crease and glue-flap measurements with the printer or die maker."));
         });
-        let dimensions = self.scene.production_dimensions();
-        match Dieline::straight_tuck_end_with_options(
-            dimensions[0],
-            dimensions[1],
-            dimensions[2],
-            self.scene.diecut_options(),
-        ) {
+        match self.scene.dieline() {
             Ok(dieline) if dieline.warnings.is_empty() => {
                 ui.colored_label(Color32::from_rgb(92, 184, 122), tr(lang, "Die geometry valid"));
             }
@@ -1193,7 +1361,7 @@ impl App {
                         ui.label(
                             RichText::new(tr(
                                 lang,
-                                "Curated commercial-use packaging templates. Generated text currently uses Latin letters.",
+                                "Arabic and Latin text. Edit individual faces after applying.",
                             ))
                             .color(MUTED),
                         );
@@ -1201,13 +1369,13 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.label(tr(lang, "Brand"));
                             ui.add(
-                                egui::TextEdit::singleline(&mut self.template_brand)
+                                egui::TextEdit::singleline(&mut self.template_brand).char_limit(100)
                                     .desired_width(118.)
                                     .hint_text("SORA"),
                             );
                             ui.label(tr(lang, "Product"));
                             ui.add(
-                                egui::TextEdit::singleline(&mut self.template_product)
+                                egui::TextEdit::singleline(&mut self.template_product).char_limit(100)
                                     .desired_width(150.)
                                     .hint_text("SINGLE ORIGIN"),
                             );
@@ -1415,8 +1583,10 @@ impl eframe::App for App {
             ui.ctx().request_repaint_after(Duration::from_millis(1600));
         }
         self.suppress_dirty_frame = false;
-        if self.recovery_pending.is_some() {
-            ui.ctx().request_repaint();
+        if let Some(then) = self.recovery_pending {
+            ui.ctx().request_repaint_after(
+                Duration::from_millis(1510).saturating_sub(now.duration_since(then)),
+            );
         }
         if self
             .recovery_pending
@@ -1426,6 +1596,7 @@ impl eframe::App for App {
             self.recovery_pending = None;
         }
         if before.layers != self.scene.layers
+            || before.material != self.scene.material
             || before.wrap != self.scene.wrap
             || before.dimensions != self.scene.dimensions
         {

@@ -18,3 +18,5 @@ MockupCraft uses the photos only as part of transformed packaging templates with
 | `architecture.jpg` | https://images.unsplash.com/photo-1487958449943-2429e8be8625 | Unsplash License |
 
 The bundled Montserrat font files in `assets/fonts/` are licensed under the SIL Open Font License; see `assets/fonts/OFL.txt`.
+
+[Noto Sans Arabic](https://github.com/google/fonts/tree/main/ofl/notosansarabic) is bundled as `NotoSansArabic.ttf` under the [SIL Open Font License 1.1](../fonts/NotoSansArabic-OFL.txt).

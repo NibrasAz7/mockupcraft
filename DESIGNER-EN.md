@@ -24,29 +24,29 @@ Mark each feature **Essential**, **Useful** or **Can wait**, and add any notes. 
 | 08 | ✅ | Save a camera angle in the project and duplicate the design for a second flavour without changing position, size or lighting. | |
 | 09 | ✅ | Export a high-resolution PNG with a transparent or coloured background, optional shadow and no guides. | |
 | 10 | ✅ | Undo edits, save and reopen projects, duplicate named variants, and recover unsaved work after a crash without changing my original artwork file. | |
-| 23 | ◐ | Browse a built-in studio of commercially usable design templates, adapt them to the carton size, and apply one to a face or coordinated faces. **A curated offline template set, carton size presets and Latin-letter brand/product text are available; the library is still small and Arabic template lettering is not shaped yet.** | |
+| 23 | ◐ | Edit Arabic or Latin brand and product text, colours and a movable circle or square on a template face. Export editable SVG text and badge over a flattened background. | |
 
 ## Next: check the packaging before printing
 
 | ID | Status | Feature | Priority and notes |
 |---|---|---|---|
 | 11 | ✅ | Choose paper and thickness and distinguish inside from outside measurements before making a cutting layout. **Five board presets are available—coated SBS, natural kraft, recycled greyboard, premium black and microflute kraft—with material-based thickness, surface colour/texture, finish, flap-clearance and corner-radius defaults. Manual thickness, inside/outside conversion and glue-flap controls remain adjustable. The on-screen board colour and ink muting are preview approximations, not colour-managed proofing; exact printer crease and knife allowances still require approval.** | |
-| 12 | ✅ | Open and fold the carton gradually to check tabs, lid, glue areas and artwork that will be hidden. **Available for the current straight-tuck-end carton.** | |
+| 12 | ✅ | Check folding and glue areas on straight-tuck cartons, open-top cartons and sleeves. The preview is approximate. | |
 | 13 | ◐ | Show cuts, folds, perforations and glue areas separately. **Cut, crease, glue, guide and dimension layers are exported separately, including optional PDF layers; perforations are not supported yet.** | |
-| 14 | ◐ | See bleed and safe margins, with warnings when a logo is too near an edge or an image may print blurry. **Guide layers, low-resolution warnings and basic edge-proximity counts are available; visual edge-by-edge highlighting is not complete.** | |
-| 15 | ✅ | Print an actual-size PDF on one or more sheets, with a scale I can check using a ruler. **Available for the current straight-tuck-end carton, with production measurements and scale checks.** | |
+| 14 | ◐ | Inspect red risk edges, the teal safe area and signed distances in millimetres. Centre an image to fill bleed. Checks use image bounds, not individual logos or transparency. | |
+| 15 | ✅ | Print a tiled actual-size PDF with a scale ruler for all three constructions. | |
 | 16 | ✅ | Save an editable SVG or a DXF for a cutting shop, with cuts separate from folds. **Available as a continuous closed cut contour with millimetre units, CREASE and DIMENSIONS layers.** | |
 
 ## Later: what should come next?
 
 | ID | Status | Feature | Priority and notes |
 |---|---|---|---|
-| 17 | ☐ | Templates for sleeves, mailers, trays, envelopes, hang tags and custom-cut stickers. | |
+| 17 | ◐ | Choose a sleeve or open-top carton. Mailers, trays, envelopes, hang tags and custom stickers are still pending. | |
 | 18 | ☐ | Wrap labels around cans or bottles, check the seam and try designs on flexible pouches. | |
 | 19 | ☐ | Bring in a printer's cutting layout and mark the folds to preview the package before approval. | |
 | 20 | ✅ | Save a supported solid shape as STL for 3D printing, without colours or graphics. **The current STL is a solid blank carton form.** | |
 | 21 | ◐ | Use the application interface in Arabic or English, with Arabic lettering and mirrored side panels. **Panels and controls are mirrored; detailed right-to-left text editing and mixed Arabic/English strings need further review.** | |
-| 22 | ✅ | Check production geometry before export, including flap clearance, glue-flap size, contour validity and manufacturing warnings. **Available for the current straight-tuck-end carton; printer approval is still required.** | |
+| 22 | ✅ | Save and reuse printer settings including board and crease correction per panel. Check the cutting contour and warnings. Confirm values with the printer. | |
 
 **My five essential feature IDs:** __________  
 **First packaging type and dimensions I need:** __________  

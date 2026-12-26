@@ -35,8 +35,24 @@ pub fn straight_tuck_panels(
     stock_thickness: f64,
     amount: f32,
 ) -> Vec<FoldPanel> {
+    panels_for(&Studio {
+        dimensions: [width, depth, height],
+        stock_thickness,
+        fold: amount,
+        ..Default::default()
+    })
+}
+
+pub fn panels_for(studio: &Studio) -> Vec<FoldPanel> {
+    let [width, depth, height] = studio.dimensions;
+    let amount = studio.fold;
+    let stock_thickness = studio.stock_thickness;
     let (w, d, h) = (width as f32, depth as f32, height as f32);
-    let glue = (d * 0.35).clamp(12., 22.);
+    let glue = if studio.glue_flap_width == 0. {
+        (d * 0.35).clamp(12., 22.)
+    } else {
+        studio.glue_flap_width as f32
+    };
     let tuck = (d * 0.55 - 2. * stock_thickness as f32).max(12.);
     let dust = (tuck * 0.85).max(10.);
     let tube_angle = amount * 90f32.to_radians();
@@ -79,12 +95,16 @@ pub fn straight_tuck_panels(
         } else {
             (frame.width * 0.22).min(flap_depth * 0.6)
         };
-        let top = top_child(frame, flap_depth, top_angle);
-        panels.push(FoldPanel {
-            surface: FoldSurface::Paper,
-            frame: top,
-            polygon: trapezoid(frame.width, flap_depth, inset, true),
-        });
+        if studio.construction.has_face(4) {
+            panels.push(FoldPanel {
+                surface: FoldSurface::Paper,
+                frame: top_child(frame, flap_depth, top_angle),
+                polygon: trapezoid(frame.width, flap_depth, inset, true),
+            });
+        }
+        if !studio.construction.has_face(5) {
+            continue;
+        }
         let bottom = bottom_child(frame, flap_depth, bottom_angle);
         panels.push(FoldPanel {
             surface: FoldSurface::Paper,
@@ -101,8 +121,7 @@ pub fn straight_tuck_panels(
 }
 
 pub fn render_fold_preview(studio: &Studio, size: u32) -> RgbaImage {
-    let [w, d, h] = studio.dimensions;
-    let panels = straight_tuck_panels(w, d, h, studio.stock_thickness, studio.fold);
+    let panels = panels_for(studio);
     let camera = camera(studio.yaw, studio.pitch);
     let mut projected = Vec::new();
     let mut min = Vec2::splat(f32::INFINITY);

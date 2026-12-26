@@ -233,7 +233,19 @@ fn projects_saved_before_materials_default_to_coated_whiteboard() {
     let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
     for variant in value["variants"].as_array_mut().unwrap() {
         variant["scene"].as_object_mut().unwrap().remove("material");
+        variant["scene"]
+            .as_object_mut()
+            .unwrap()
+            .remove("construction");
+        variant["scene"]
+            .as_object_mut()
+            .unwrap()
+            .remove("crease_allowance");
+        for layer in variant["scene"]["layers"].as_array_mut().unwrap() {
+            layer.as_object_mut().unwrap().remove("template");
+        }
     }
+    value["version"] = 1.into();
     let decoded = mockupcraft::Project::decode(&value.to_string()).unwrap();
     assert_eq!(decoded.current_scene().material, MaterialPreset::SbsWhite);
 }
@@ -244,7 +256,7 @@ fn project_decode_rejects_newer_versions_and_empty_variant_lists() {
     scene.place(0, RgbaImage::from_pixel(2, 2, Rgba([1, 2, 3, 255])));
     let project = mockupcraft::Project::from_scene(scene, 0);
     let encoded = project.encode().unwrap();
-    let newer = encoded.replace("\"version\": 1", "\"version\": 99");
+    let newer = encoded.replace("\"version\": 2", "\"version\": 99");
     assert!(mockupcraft::Project::decode(&newer).is_err());
     let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
     value["variants"] = serde_json::json!([]);

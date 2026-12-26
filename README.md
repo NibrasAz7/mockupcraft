@@ -28,7 +28,18 @@
 
 MockupCraft is a local Rust desktop application for creating carton mockups, adapting packaging templates, previewing board materials, and generating starter production geometry. It is designed for graphic designers who need client-ready carton images without uploading artwork or depending on a web service.
 
-The current release focuses on one well-tested workflow: a straight-tuck-end carton. Broader packaging families are planned after the core workflow matures.
+The Windows download **v0.1.0** supports straight-tuck-end cartons. The workflow below describes **main**, which also supports open-top cartons and sleeves. Build from source to try these changes.
+
+## From artwork to proof
+
+1. Choose the construction before sizing the carton. Switching to a sleeve hides the lid and base without deleting their artwork.
+2. Choose **Templates**, type a brand and product in Arabic or Latin script, then apply. Select a face and open **Edit template layers** to adjust the text, palette or a movable circle/square badge. **Apply face** commits the draft; use **Save As** to keep the original project.
+3. Use **Centre and fill bleed** for a full-bleed image. It may crop the image. The flat view marks risky edges red and the safe area teal. **Edge distances** reports signed millimetres; negative values extend past trim. These checks measure the image rectangle, not transparent pixels or individual logos.
+4. Under **Printer profile**, save or load a named JSON file containing board, finish, thickness, margins, flap settings and a signed crease correction in millimetres per body panel. A +0.25 mm correction adds 1 mm across four panels without changing the product mockup. Use only values approved by your printer.
+5. **Export artwork SVG** saves the template source with live text and a vector badge over a raster background, before placement and lighting. Install Montserrat and Noto Sans Arabic for editing. **Print file** exports separate tooling geometry, not a combined artwork proof.
+
+> [!IMPORTANT]
+> Main reads v1 projects and writes v2 projects. Earlier builds cannot open v2. Built-in templates now save their settings and regenerate on open; imported PNG/JPEG artwork remains embedded. Older flattened artwork stays flat.
 
 ## Features
 
@@ -38,7 +49,7 @@ The current release focuses on one well-tested workflow: a straight-tuck-end car
 | Artwork | PNG/JPEG placement, drag and drop onto faces, move/scale/rotate/fit/align controls, front-to-right-face wrapping |
 | Template studio | Eight curated offline packaging templates, carton size presets, brand/product text, selected-face or coordinated-carton application |
 | Materials | SBS whiteboard, natural kraft, recycled greyboard, premium black board and microflute kraft presets with visual and production defaults |
-| Production | Straight-tuck-end dieline, gradual folding preview, thickness conversion, bleed, safe margins, flap clearance, corner radius and glue-flap controls |
+| Production | Three dielines, gradual folding preview, thickness conversion, bleed, safe margins, flap clearance, corner radius and glue-flap controls |
 | Export | High-resolution PNG, SVG, DXF, tiled actual-size PDF and blank carton STL |
 | Projects | Versioned `.mcproj` files, named variants, undo, autosave recovery, saved camera views |
 | Interface | English and Arabic interface labels with mirrored RTL panel layout |
@@ -92,9 +103,8 @@ A representative straight-tuck-end SVG is available at [`docs/carton-dieline.svg
 
 ## Current limitations
 
-- One structural construction is implemented: straight-tuck-end carton.
-- Templates are raster compositions after application; text and layout elements are not editable vector objects.
-- Generated template lettering currently supports Latin letters; Arabic template lettering is not shaped yet.
+- Folding is a visual approximation. STL is a solid sizing block even for open constructions.
+- Applied template copy and badges remain editable, but photos and decorative backgrounds are flattened. SVG text metrics depend on the receiving editor and installed fonts.
 - The Arabic/RTL interface is operational, but detailed text editing and mixed Arabic/English typography need further review.
 - Material ink behaviour is a visual approximation, not ICC/CMYK colour-managed proofing.
 - Specialty print processes such as white ink, foil, spot UV, embossing and debossing are not modelled.
@@ -111,13 +121,10 @@ A representative straight-tuck-end SVG is available at [`docs/carton-dieline.svg
 
 ## Roadmap
 
-- Additional carton and packaging construction families
-- Editable text/vector template layers
-- Arabic-shaped template typography
-- More precise artwork edge and bleed visualisation
-- Printer-specific material and crease profiles
-- Verified builds for additional desktop platforms
+- Mailers and trays, additional vector shapes and editable photo crops
+- Content-aware preflight and supplier-approved production profiles
+- Native installer packaging and interactive desktop testing beyond Windows
 
 ## Asset and attribution notes
 
-Bundled template photographs are used under the Unsplash License as transformed packaging templates; they are not a standalone stock-photo library. The bundled Montserrat font is under the SIL Open Font License. Packaging-layout ideas adapted from PackBox Studio are credited in [`NOTICE`](NOTICE). See [`assets/templates/ATTRIBUTION.md`](assets/templates/ATTRIBUTION.md) for source URLs and restrictions.
+Bundled template photographs are used under the Unsplash License as transformed packaging templates; they are not a standalone stock-photo library. [Montserrat](assets/fonts/OFL.txt) and [Noto Sans Arabic](assets/fonts/NotoSansArabic-OFL.txt) are under the SIL Open Font License. Packaging-layout ideas adapted from PackBox Studio are credited in [`NOTICE`](NOTICE). See [`assets/templates/ATTRIBUTION.md`](assets/templates/ATTRIBUTION.md) for source URLs and restrictions.

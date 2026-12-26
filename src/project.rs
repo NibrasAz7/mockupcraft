@@ -5,7 +5,7 @@ use std::{io::Cursor, path::Path, sync::Arc};
 
 use crate::{Layer, MaterialPreset, Studio};
 
-pub const PROJECT_VERSION: u32 = 1;
+pub const PROJECT_VERSION: u32 = 2;
 const MAX_PROJECT_BYTES: usize = 384 * 1024 * 1024;
 const MAX_IMAGE_SIDE: u32 = 8192;
 
@@ -89,7 +89,7 @@ impl Project {
         }
         let data: ProjectData = serde_json::from_str(text)
             .map_err(|_| "This is not a readable MockupCraft project.".to_owned())?;
-        if data.version != PROJECT_VERSION {
+        if !(1..=PROJECT_VERSION).contains(&data.version) {
             return Err(format!(
                 "Project version {} is not supported by this version of MockupCraft.",
                 data.version
@@ -213,6 +213,7 @@ fn validate_range(name: &str, value: f64, min: f64, max: f64) -> Result<(), Stri
 }
 
 fn validate_scene_values(data: &StudioData) -> Result<(), String> {
+    validate_range("crease allowance", data.crease_allowance, -3., 3.)?;
     for (index, dimension) in data.dimensions.iter().enumerate() {
         validate_range(&format!("dimensions[{index}]"), *dimension, 5., 2000.)?;
     }
@@ -244,6 +245,10 @@ fn validate_scene_values(data: &StudioData) -> Result<(), String> {
 
 #[derive(Serialize, Deserialize)]
 struct StudioData {
+    #[serde(default)]
+    construction: crate::Construction,
+    #[serde(default)]
+    crease_allowance: f64,
     dimensions: [f64; 3],
     yaw: f32,
     pitch: f32,
@@ -284,6 +289,8 @@ impl StudioData {
             .map(LayerData::from_layer)
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
+            construction: scene.construction,
+            crease_allowance: scene.crease_allowance,
             dimensions: scene.dimensions,
             yaw: scene.yaw,
             pitch: scene.pitch,
@@ -316,11 +323,14 @@ impl StudioData {
         let layers = self
             .layers
             .into_iter()
-            .map(LayerData::into_layer)
+            .enumerate()
+            .map(|(face, layer)| layer.into_layer(face))
             .collect::<Result<Vec<_>, _>>()?
             .try_into()
             .map_err(|_| "Project does not contain six carton faces.".to_owned())?;
         Ok(Studio {
+            construction: self.construction,
+            crease_allowance: self.crease_allowance,
             dimensions: self.dimensions,
             layers,
             yaw: self.yaw,
@@ -349,6 +359,7 @@ impl StudioData {
 
 #[derive(Serialize, Deserialize)]
 struct LayerData {
+    template: Option<crate::TemplateLayers>,
     image_png: Option<String>,
     scale: f32,
     offset: [f32; 2],
@@ -360,6 +371,7 @@ impl LayerData {
         let image_png = layer
             .image
             .as_ref()
+            .filter(|_| layer.template.is_none())
             .map(|image| {
                 let mut bytes = Cursor::new(Vec::new());
                 image
@@ -369,6 +381,7 @@ impl LayerData {
             })
             .transpose()?;
         Ok(Self {
+            template: layer.template.clone(),
             image_png,
             scale: layer.scale,
             offset: layer.offset,
@@ -376,7 +389,10 @@ impl LayerData {
         })
     }
 
-    fn into_layer(self) -> Result<Layer, String> {
+    fn into_layer(self, face: usize) -> Result<Layer, String> {
+        if self.template.is_some() && self.image_png.is_some() {
+            return Err("Ambiguous layer source".into());
+        }
         let image = self
             .image_png
             .map(|encoded| {
@@ -398,7 +414,11 @@ impl LayerData {
             })
             .transpose()?;
         Ok(Layer {
-            image,
+            image: match &self.template {
+                Some(recipe) => Some(Arc::new(recipe.render(face)?)),
+                None => image,
+            },
+            template: self.template,
             scale: self.scale,
             offset: self.offset,
             turn: self.turn,

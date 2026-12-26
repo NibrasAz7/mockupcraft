@@ -6,10 +6,17 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
-  windows-test:
-    name: Windows tests and Clippy
-    runs-on: windows-latest
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    name: Desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -24,6 +31,9 @@ jobs:
         run: |
           rustc --version
           cargo --version
+
+      - name: Build desktop executable
+        run: cargo build --locked --release
 
       - name: Run release tests
         run: cargo test --locked --release
