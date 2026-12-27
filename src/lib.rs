@@ -14,6 +14,8 @@ mod material;
 mod preflight;
 mod production;
 mod project;
+mod proof;
+mod report;
 mod solid;
 mod template;
 mod update;

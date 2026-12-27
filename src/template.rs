@@ -441,6 +441,13 @@ impl Studio {
     }
 }
 
+pub(crate) fn proof_label(img: &mut RgbaImage, text: &str, center_x: f32, baseline: f32, size: f32, max_width: f32) {
+    Label {
+        text, center_x, baseline, size, max_width,
+        bold: false, tracking: 0., color: [25, 45, 58],
+    }.paint(img);
+}
+
 struct Label<'a> {
     bold: bool,
     text: &'a str,
