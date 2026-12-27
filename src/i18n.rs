@@ -52,12 +52,23 @@ pub fn tr(language: Language, key: &str) -> &str {
         "Base" => "القاعدة",
         "Place image..." => "وضع صورة...",
         "Wrap front onto right side" => "تمديد الواجهة إلى الجانب الأيمن",
-        "Import diecut PDF/SVG..." => "استيراد قالب قص PDF/SVG...",
+        "Import diecut PDF/SVG/DXF..." => "استيراد قالب قص PDF/SVG/DXF...",
         "Diecut reference" => "مرجع قالب القص",
         "Reference only / not folded geometry" => "مرجع بصري فقط / ليس هندسة طي تلقائية",
         "Remove reference" => "إزالة المرجع",
         "Reference scale" => "مقياس المرجع",
         "Imported diecut reference" => "تم استيراد مرجع قالب القص",
+        "Import a reverse-tuck diecut first" => "استورد قالب قص ريفرس تك أولاً",
+        "Apply artwork sheet..." => "تطبيق صفحة التصميم...",
+        "Detects reverse-tuck panels, warps a flat artwork sheet onto them, and replaces the carton artwork." => "يكتشف أوجه الريفرس تك، يحوّل صفحة التصميم المسطحة عليها، ويستبدل تصميم العلبة.",
+        "Reverse-tuck artwork applied" => "تم تطبيق تصميم الريفرس تك",
+        "Reverse-tuck structure detected" => "تم التعرف على بنية الريفرس تك",
+        "Reverse-tuck panels not recognized" => "لم يتم التعرف على أوجه الريفرس تك",
+        "Diecut library" => "مكتبة قوالب القص",
+        "Starter references / confirm production geometry" => "مراجع بداية / أكّد هندسة الإنتاج",
+        "Load" => "تحميل",
+        "Loaded diecut library reference" => "تم تحميل مرجع من مكتبة القوالب",
+        "Open library and licensing guide" => "فتح دليل المكتبة والترخيص",
         "Artwork angle" => "زاوية التصميم",
         "diecut reference only" => "مرجع قالب القص فقط",
         "Artwork scale" => "حجم التصميم",
@@ -143,6 +154,8 @@ pub fn tr(language: Language, key: &str) -> &str {
         "0 is the open layout and 1 is the closed carton" => {
             "0 هو المخطط المفتوح و1 هو العلبة المغلقة"
         }
+        "Export folding strip..." => "تصدير شريط الطي...",
+        "Save four snapshots from open layout to closed carton" => "احفظ أربع لقطات من المخطط المفتوح إلى العلبة المغلقة",
         "Templates" => "القوالب",
         "TEMPLATE STUDIO" => "استوديو القوالب",
         "Arabic and Latin text. Edit individual faces after applying." => "نصوص عربية ولاتينية. يمكن تعديل كل وجه بعد تطبيق القالب.",
@@ -204,6 +217,11 @@ mod tests {
             "Microflute kraft",
             "Apply scene",
             "Template licensing",
+            "Import diecut PDF/SVG/DXF...",
+            "Apply artwork sheet...",
+            "Reverse-tuck artwork applied",
+            "Diecut library",
+            "Export folding strip...",
         ] {
             assert_ne!(tr(Language::Arabic, key), key);
         }

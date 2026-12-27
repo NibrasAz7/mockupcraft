@@ -36,7 +36,7 @@ The current Windows download supports straight-tuck-end cartons, open-top carton
 2. Choose **Templates**, type a brand and product in Arabic or Latin script, then apply. Select a face and open **Edit template layers** to adjust the text, palette or a movable circle/square badge. **Apply face** commits the draft; use **Save As** to keep the original project.
 3. Drag artwork directly on the carton or flat view. Use corner handles for uniform scale and the top handle for rotation; Ctrl/Shift + scroll provide the same adjustments. Empty canvas space still orbits the camera.
 4. Use **Centre and fill bleed** for a full-bleed image. It may crop the image. The flat view marks risky edges red and the safe area teal. **Edge distances** reports signed millimetres; negative values extend past trim. These checks measure the image rectangle, not transparent pixels or individual logos.
-5. Use **Import diecut PDF/SVG** to overlay an existing cutting layout as a scalable visual reference. It preserves simple vector stroke colours but remains reference-only geometry.
+5. Use **Import diecut PDF/SVG/DXF** to overlay an existing cutting layout as a scalable visual reference. For common glue-left reverse-tuck layouts, choose **Apply artwork sheet…** to detect a flattened artwork sheet and warp its four body panels onto the physical panel sizes. See the guided workflow tutorial before relying on it.
 6. Under **Printer profile**, save or load a named JSON file containing board, finish, thickness, margins, flap settings and a signed crease correction in millimetres per body panel. A +0.25 mm correction adds 1 mm across four panels without changing the product mockup. Use only values approved by your printer.
 7. **Export artwork SVG** saves the template source with live text and a vector badge over a raster background, before placement and lighting. Install Montserrat and Noto Sans Arabic for editing. **Print file** exports separate tooling geometry, not a combined artwork proof.
 
@@ -51,7 +51,7 @@ The current Windows download supports straight-tuck-end cartons, open-top carton
 | Artwork | PNG/JPEG placement, drag and drop onto faces, direct on-carton move/scale/rotation handles, numeric fit/align controls, front-to-right-face wrapping |
 | Template studio | Eight curated offline packaging templates, carton size presets, brand/product text, selected-face or coordinated-carton application |
 | Materials | SBS whiteboard, natural kraft, recycled greyboard, premium black board and microflute kraft presets with visual and production defaults |
-| Production | Three dielines, gradual folding preview, thickness conversion, bleed, safe margins, flap clearance, corner radius, glue-flap controls, and PDF/SVG diecut reference import |
+| Production | Three native constructions, reverse-tuck starter library, guided reverse-tuck artwork baking, folding snapshot strips, thickness conversion, bleed, safe margins, flap clearance, corner radius, glue-flap controls, and PDF/SVG/DXF diecut reference import |
 | Export | High-resolution PNG, SVG, DXF, tiled actual-size PDF and blank carton STL |
 | Projects | Versioned `.mcproj` files, named variants, undo, autosave recovery, saved camera views |
 | Interface | English and Arabic interface labels with mirrored RTL panel layout |
@@ -113,7 +113,7 @@ A representative straight-tuck-end SVG is available at [`docs/carton-dieline.svg
 - The Arabic/RTL interface is operational, but detailed text editing and mixed Arabic/English typography need further review.
 - Material ink behaviour is a visual approximation, not ICC/CMYK colour-managed proofing.
 - Specialty print processes such as white ink, foil, spot UV, embossing and debossing are not modelled.
-- Imported PDF/SVG diecuts are scaled visual reference overlays only. PDF import reads the first page and simple vector paths; neither format is automatically reconstructed into foldable 3D geometry.
+- Imported diecuts are primarily visual reference overlays. The guided reverse-tuck baker handles only the common four-body-panel layout, approximates the two main tuck closures as lid/base artwork, ignores small dust flaps, and does not reconstruct arbitrary diecuts. PDF import reads the first page and simple vector paths; DXF support is limited to text files with standard entities; AI support requires PDF compatibility.
 - Perforations, windows, mailers, trays, bottles, cans and pouches are not implemented yet.
 
 ## Documentation
@@ -122,6 +122,8 @@ A representative straight-tuck-end SVG is available at [`docs/carton-dieline.svg
 - [Research notes and reuse decisions](RESEARCH.md)
 - [English designer feature checklist](DESIGNER-EN.md)
 - [Arabic designer feature checklist](DESIGNER-AR.md)
+- [Guided reverse-tuck tutorials](docs/tutorials/README.md) (English and Arabic)
+- [Diecut library and licensing guide](docs/diecut-library/README.md)
 - [Bundled template attribution](assets/templates/ATTRIBUTION.md)
 - [Third-party notices](NOTICE)
 

@@ -1,8 +1,10 @@
 use eframe::egui::{Vec2, vec2};
-use image::{ImageFormat, Rgba, RgbaImage};
+use image::{ImageFormat, Rgba, RgbaImage, imageops};
 use std::{io::Cursor, sync::Arc};
 
+mod diecut_analysis;
 mod diecut_import;
+mod diecut_library;
 mod dieline;
 mod fold;
 mod lettering;
@@ -11,7 +13,9 @@ mod production;
 mod project;
 mod solid;
 mod template;
+pub use diecut_analysis::{ArtworkSheetStructure, FlapRegion, ReverseTuckBake, ReverseTuckStructure, analyze_artwork_sheet, analyze_reverse_tuck, bake_reverse_tuck_artwork};
 pub use diecut_import::{DiecutReference, MAX_REFERENCE_FILE_BYTES, ReferenceKind, ReferencePath};
+pub use diecut_library::{DIECUT_LIBRARY, DiecutLibraryEntry, reverse_tuck_reference};
 pub use dieline::{DiecutOptions, Dieline};
 pub use fold::{FoldPanel, FoldSurface, panels_for, straight_tuck_panels};
 pub use material::{MaterialPreset, MaterialSpec};
@@ -539,6 +543,21 @@ impl Studio {
             }
         }
     }
+    /// Render four folding stages into one transparent contact sheet. This is
+    /// intended as a lightweight process snapshot for designer/client review,
+    /// not as a replacement for structural validation.
+    pub fn fold_contact_sheet(&self, size: u32) -> RgbaImage {
+        let gap = 8;
+        let width = size * 4 + gap * 3;
+        let mut output = RgbaImage::from_pixel(width, size, Rgba([0, 0, 0, 0]));
+        for (index, fold) in [0., 1. / 3., 2. / 3., 1.].into_iter().enumerate() {
+            let mut scene = self.clone();
+            scene.fold = fold;
+            let frame = scene.render(size);
+            imageops::overlay(&mut output, &frame, index as i64 * (size + gap) as i64, 0);
+        }
+        output
+    }
 }
 
 /// Collapses rapid adjustments into one undo step while retaining earlier states.
@@ -614,6 +633,13 @@ mod tests {
             assert_eq!(s.pick(0.5, 0.5), Some(face));
             assert_eq!(s.pick(0., 0.), None);
         }
+    }
+
+    #[test]
+    fn fold_contact_sheet_contains_four_stages() {
+        let sheet = Studio::default().fold_contact_sheet(64);
+        assert_eq!(sheet.dimensions(), (64 * 4 + 8 * 3, 64));
+        assert!(sheet.pixels().any(|pixel| pixel[3] > 0));
     }
 
     #[test]

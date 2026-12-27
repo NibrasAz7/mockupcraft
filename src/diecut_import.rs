@@ -58,12 +58,14 @@ impl DiecutReference {
         if bytes.len() > MAX_REFERENCE_FILE_BYTES {
             return Err("Diecut reference files are limited to 20 MB.".into());
         }
-        let mut reference = if extension.eq_ignore_ascii_case("pdf") {
+        let mut reference = if extension.eq_ignore_ascii_case("pdf") || extension.eq_ignore_ascii_case("ai") {
             parse_pdf(name, bytes)?
         } else if extension.eq_ignore_ascii_case("svg") {
             parse_svg(name, bytes)?
+        } else if extension.eq_ignore_ascii_case("dxf") {
+            parse_dxf(name, bytes)?
         } else {
-            return Err("Choose a PDF or SVG diecut reference.".into());
+            return Err("Choose a PDF, PDF-compatible AI, SVG or text DXF diecut reference.".into());
         };
         reference.visible = true;
         reference.scale = 1.;
@@ -504,6 +506,196 @@ fn tokenize_path(data: &str) -> Vec<String> {
         }
     }
     tokens
+}
+
+fn dxf_number(groups: &[(String, String)], code: &str) -> Option<f64> {
+    groups
+        .iter()
+        .find(|(group, _)| group == code)
+        .and_then(|(_, value)| value.parse::<f64>().ok())
+}
+
+fn dxf_color(groups: &[(String, String)]) -> Option<[u8; 3]> {
+    if let Some((_, value)) = groups.iter().find(|(group, _)| group == "420")
+        && let Ok(truecolor) = value.parse::<u32>()
+    {
+        return Some([((truecolor >> 16) & 255) as u8, ((truecolor >> 8) & 255) as u8, (truecolor & 255) as u8]);
+    }
+    let aci = groups
+        .iter()
+        .find(|(group, _)| group == "62")
+        .and_then(|(_, value)| value.parse::<u8>().ok())?;
+    Some(match aci {
+        1 => [255, 0, 0],
+        2 => [255, 255, 0],
+        3 => [0, 180, 0],
+        4 => [0, 220, 220],
+        5 => [0, 0, 255],
+        6 => [255, 0, 255],
+        7 => [255, 255, 255],
+        30 => [255, 150, 0],
+        _ => return None,
+    })
+}
+
+type LegacyPolyline = (ReferenceKind, Option<[u8; 3]>, bool, Vec<[f64; 2]>);
+
+fn parse_dxf(name: &str, bytes: &[u8]) -> Result<DiecutReference, String> {
+    let text = String::from_utf8_lossy(bytes);
+    if !text.contains("ENTITIES") {
+        return Err("Binary DXF files are not supported yet; export a text DXF in millimetres.".into());
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let unit_scale = lines
+        .windows(4)
+        .find(|window| window.iter().any(|line| line.trim() == "$INSUNITS"))
+        .and_then(|window| {
+            window
+                .iter()
+                .position(|line| line.trim() == "70")
+                .and_then(|index| window.get(index + 1))
+                .and_then(|value| value.trim().parse::<u32>().ok())
+        })
+        .map_or(1., |unit| match unit {
+            1 => 25.4,
+            2 => 304.8,
+            4 => 1.,
+            5 => 10.,
+            6 => 1000.,
+            _ => 1.,
+        });
+
+    let mut collector = PathCollector { paths: Vec::new(), points: 0 };
+    let mut legacy_polyline: Option<LegacyPolyline> = None;
+    let mut index = 0;
+    while index + 1 < lines.len() {
+        if lines[index].trim() != "0" {
+            index += 1;
+            continue;
+        }
+        let entity = lines[index + 1].trim();
+        index += 2;
+        let mut groups = Vec::new();
+        while index + 1 < lines.len() && lines[index].trim() != "0" {
+            groups.push((lines[index].trim().to_owned(), lines[index + 1].trim().to_owned()));
+            index += 2;
+        }
+        let layer = groups
+            .iter()
+            .find(|(code, _)| code == "8")
+            .map(|(_, value)| value.as_str())
+            .unwrap_or("");
+        let kind = kind_from_name(layer);
+        let color = dxf_color(&groups);
+        let scale_point = |point: [f64; 2]| [point[0] * unit_scale, point[1] * unit_scale];
+        match entity {
+            "LINE" => {
+                let x0 = dxf_number(&groups, "10");
+                let y0 = dxf_number(&groups, "20");
+                let x1 = dxf_number(&groups, "11");
+                let y1 = dxf_number(&groups, "21");
+                if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (x0, y0, x1, y1) {
+                    collector.push(vec![scale_point([x0, y0]), scale_point([x1, y1])], false, kind, color)?;
+                }
+            }
+            "LWPOLYLINE" => {
+                let closed = dxf_number(&groups, "70").is_some_and(|flag| flag as i32 & 1 != 0);
+                let mut points = Vec::new();
+                let mut pending_x = None;
+                for (code, value) in &groups {
+                    if code == "10" {
+                        pending_x = value.parse::<f64>().ok();
+                    } else if code == "20" && let (Some(x), Ok(y)) = (pending_x, value.parse::<f64>()) {
+                        points.push(scale_point([x, y]));
+                        pending_x = None;
+                    }
+                }
+                collector.push(points, closed, kind, color)?;
+            }
+            "POLYLINE" => {
+                let closed = dxf_number(&groups, "70").is_some_and(|flag| flag as i32 & 1 != 0);
+                legacy_polyline = Some((kind, color, closed, Vec::new()));
+            }
+            "VERTEX" => {
+                if let Some((_, _, _, points)) = &mut legacy_polyline
+                    && let (Some(x), Some(y)) = (dxf_number(&groups, "10"), dxf_number(&groups, "20"))
+                {
+                    points.push(scale_point([x, y]));
+                }
+            }
+            "SEQEND" => {
+                if let Some((kind, color, closed, points)) = legacy_polyline.take() {
+                    collector.push(points, closed, kind, color)?;
+                }
+            }
+            "CIRCLE" | "ARC" => {
+                let center = match (dxf_number(&groups, "10"), dxf_number(&groups, "20")) {
+                    (Some(x), Some(y)) => [x, y],
+                    _ => continue,
+                };
+                let Some(radius) = dxf_number(&groups, "40") else { continue };
+                if !(0.01..=5000.0).contains(&radius) {
+                    continue;
+                }
+                let (start, end, closed) = if entity == "CIRCLE" {
+                    (0., std::f64::consts::TAU, true)
+                } else {
+                    let mut start = dxf_number(&groups, "50").unwrap_or(0.0).to_radians();
+                    let mut end = dxf_number(&groups, "51").unwrap_or(360.).to_radians();
+                    if end <= start {
+                        end += std::f64::consts::TAU;
+                    }
+                    if end - start > std::f64::consts::TAU {
+                        start = 0.;
+                        end = std::f64::consts::TAU;
+                    }
+                    (start, end, false)
+                };
+                let steps = ((end - start) / (5f64.to_radians())).ceil().max(8.) as usize;
+                let points = (0..=steps)
+                    .map(|step| {
+                        let angle = start + (end - start) * step as f64 / steps as f64;
+                        scale_point([center[0] + radius * angle.cos(), center[1] + radius * angle.sin()])
+                    })
+                    .collect();
+                collector.push(points, closed, kind, color)?;
+            }
+            _ => {}
+        }
+    }
+    if let Some((kind, color, closed, points)) = legacy_polyline.take() {
+        collector.push(points, closed, kind, color)?;
+    }
+    if collector.paths.is_empty() {
+        return Err("The DXF does not contain supported vector entities (LINE, LWPOLYLINE, POLYLINE, ARC or CIRCLE).".into());
+    }
+    let mut min = [f64::INFINITY, f64::INFINITY];
+    let mut max = [f64::NEG_INFINITY, f64::NEG_INFINITY];
+    for path in &collector.paths {
+        for point in &path.points {
+            min[0] = min[0].min(point[0]);
+            min[1] = min[1].min(point[1]);
+            max[0] = max[0].max(point[0]);
+            max[1] = max[1].max(point[1]);
+        }
+    }
+    // DXF uses CAD coordinates with positive Y upward. Normalize the bounding
+    // box to the reference origin and convert to the downward Y coordinates
+    // used by the preview, SVG and PDF importers.
+    for path in &mut collector.paths {
+        for point in &mut path.points {
+            *point = [point[0] - min[0], max[1] - point[1]];
+        }
+    }
+    Ok(DiecutReference {
+        name: name.into(),
+        width: max[0] - min[0],
+        height: max[1] - min[1],
+        paths: collector.paths,
+        visible: true,
+        scale: 1.,
+        offset: [0., 0.],
+    })
 }
 
 fn parse_svg_path(data: &str, matrix: Matrix, kind: ReferenceKind, color: Option<[u8; 3]>, collector: &mut PathCollector) -> Result<(), String> {

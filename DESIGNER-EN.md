@@ -31,7 +31,7 @@ Mark each feature **Essential**, **Useful** or **Can wait**, and add any notes. 
 | ID | Status | Feature | Priority and notes |
 |---|---|---|---|
 | 11 | ✅ | Choose paper and thickness and distinguish inside from outside measurements before making a cutting layout. **Five board presets are available—coated SBS, natural kraft, recycled greyboard, premium black and microflute kraft—with material-based thickness, surface colour/texture, finish, flap-clearance and corner-radius defaults. Manual thickness, inside/outside conversion and glue-flap controls remain adjustable. The on-screen board colour and ink muting are preview approximations, not colour-managed proofing; exact printer crease and knife allowances still require approval.** | |
-| 12 | ✅ | Check folding and glue areas on straight-tuck cartons, open-top cartons and sleeves. The preview is approximate. | |
+| 12 | ✅ | Check folding and glue areas on straight-tuck cartons, open-top cartons and sleeves. Export a four-stage folding strip for process review. The preview is approximate. | |
 | 13 | ◐ | Show cuts, folds, perforations and glue areas separately. **Cut, crease, glue, guide and dimension layers are exported separately, including optional PDF layers; perforations are not supported yet.** | |
 | 14 | ◐ | Inspect red risk edges, the teal safe area and signed distances in millimetres. Centre an image to fill bleed. Checks use image bounds, not individual logos or transparency. | |
 | 15 | ✅ | Print a tiled actual-size PDF with a scale ruler for all three constructions. | |
@@ -43,7 +43,7 @@ Mark each feature **Essential**, **Useful** or **Can wait**, and add any notes. 
 |---|---|---|---|
 | 17 | ◐ | Choose a sleeve or open-top carton. Mailers, trays, envelopes, hang tags and custom stickers are still pending. | |
 | 18 | ☐ | Wrap labels around cans or bottles, check the seam and try designs on flexible pouches. | |
-| 19 | ◐ | Import a PDF or SVG cutting layout as a scalable, colour-preserving visual reference over the flat view. **It does not yet reconstruct the package or fold automatically; fold/panel assignment is still needed.** | |
+| 19 | ◐ | Import a PDF, SVG or text DXF cutting layout as a scalable visual reference. For the common reverse-tuck layout, a guided workflow can detect the diecut and warp a flattened artwork sheet onto the four body panels. **It approximates the two main tuck closures, ignores small dust flaps, does not reconstruct arbitrary packages, and still requires manual review.** | |
 | 20 | ✅ | Save a supported solid shape as STL for 3D printing, without colours or graphics. **The current STL is a solid blank carton form.** | |
 | 21 | ◐ | Use the application interface in Arabic or English, with Arabic lettering and mirrored side panels. **Panels and controls are mirrored; detailed right-to-left text editing and mixed Arabic/English strings need further review.** | |
 | 22 | ✅ | Save and reuse printer settings including board and crease correction per panel. Check the cutting contour and warnings. Confirm values with the printer. | |

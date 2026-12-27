@@ -661,6 +661,48 @@ impl App {
         }
     }
 
+    fn load_library_diecut(&mut self, entry: mockupcraft::DiecutLibraryEntry) {
+        match mockupcraft::reverse_tuck_reference(entry.dimensions[0], entry.dimensions[1], entry.dimensions[2]) {
+            Ok(reference) => {
+                self.scene.diecut = Some(reference);
+                self.scene.construction = mockupcraft::Construction::StraightTuck;
+                self.scene.dimensions = entry.dimensions;
+                self.preview = None;
+                self.flat.clear();
+                self.status = format!("{} / {}", tr(self.language, "Loaded diecut library reference"), entry.name);
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn import_reverse_tuck_sheet(&mut self, path: &Path) {
+        let Some(reference) = self.scene.diecut.clone() else {
+            self.status = tr(self.language, "Import a reverse-tuck diecut first").into();
+            return;
+        };
+        let result = load_art(path).and_then(|image| mockupcraft::bake_reverse_tuck_artwork(&reference, &image));
+        match result {
+            Ok(bake) => {
+                self.scene.construction = mockupcraft::Construction::StraightTuck;
+                self.scene.dimensions = bake.dimensions;
+                self.scene.layers = Default::default();
+                self.scene.wrap = false;
+                self.active = 0;
+                for (face, image) in bake.faces {
+                    self.scene.place(face, image);
+                }
+                self.preview = None;
+                self.flat.clear();
+                self.status = format!(
+                    "{} / {:.1} x {:.1} x {:.1} mm",
+                    tr(self.language, "Reverse-tuck artwork applied"),
+                    bake.dimensions[0], bake.dimensions[1], bake.dimensions[2]
+                );
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
     fn import_diecut(&mut self, path: &Path) {
         let result = std::fs::metadata(path)
             .map_err(|e| format!("Cannot open diecut reference: {e}"))
@@ -688,6 +730,28 @@ impl App {
             Err(error) => self.status = error,
         }
     }
+    fn export_fold_strip(&mut self) {
+        let Some(mut path) = FileDialog::new()
+            .add_filter("PNG", &["png"])
+            .set_file_name("folding-process.png")
+            .save_file()
+        else {
+            return;
+        };
+        if path.extension().is_none() {
+            path.set_extension("png");
+        }
+        let sheet = self.scene.fold_contact_sheet(512);
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        self.status = match sheet.write_to(&mut bytes, image::ImageFormat::Png) {
+            Ok(()) => match craft_atomic::atomic_write(&path, &bytes.into_inner()) {
+                Ok(()) => format!("Saved {}", path.display()),
+                Err(error) => format!("Export failed: {error}"),
+            },
+            Err(error) => format!("Export failed: {error}"),
+        };
+    }
+
     fn export_dieline(&mut self, kind: DielineFormat) {
         let (format, extension) = match kind {
             DielineFormat::Svg => ("SVG", "svg"),
@@ -1071,9 +1135,9 @@ impl App {
                 "Uses one image across both faces. Turn off to restore the separate side artwork.",
             );
         localized_horizontal(ui, lang, |ui| {
-            if ui.button(tr(lang, "Import diecut PDF/SVG...")).clicked()
+            if ui.button(tr(lang, "Import diecut PDF/SVG/DXF...")).clicked()
                 && let Some(path) = FileDialog::new()
-                    .add_filter("Diecut reference", &["pdf", "svg"])
+                    .add_filter("Diecut reference", &["pdf", "svg", "dxf", "ai"])
                     .pick_file()
             {
                 self.import_diecut(&path);
@@ -1081,6 +1145,36 @@ impl App {
             if let Some(reference) = &mut self.scene.diecut {
                 ui.checkbox(&mut reference.visible, tr(lang, "Diecut reference"));
             }
+            if ui
+                .add_enabled(self.scene.diecut.is_some(), Button::new(tr(lang, "Apply artwork sheet...")))
+                .on_hover_text(tr(lang, "Detects reverse-tuck panels, warps a flat artwork sheet onto them, and replaces the carton artwork."))
+                .clicked()
+                && let Some(path) = FileDialog::new()
+                    .add_filter("Artwork sheet", &["png", "jpg", "jpeg"])
+                    .pick_file()
+            {
+                self.import_reverse_tuck_sheet(&path);
+            }
+        });
+        ui.collapsing(tr(lang, "Diecut library"), |ui| {
+            ui.add(
+                egui::Label::new(RichText::new(tr(lang, "Starter references / confirm production geometry")).size(11.).color(MUTED)).wrap(),
+            );
+            for entry in mockupcraft::DIECUT_LIBRARY {
+                localized_horizontal(ui, lang, |ui| {
+                    if ui.button(tr(lang, "Load")).clicked() {
+                        self.load_library_diecut(*entry);
+                    }
+                    ui.label(RichText::new(entry.name).strong());
+                });
+                ui.add(
+                    egui::Label::new(RichText::new(entry.description).size(11.).color(MUTED)).wrap(),
+                );
+            }
+            ui.hyperlink_to(
+                tr(lang, "Open library and licensing guide"),
+                "https://github.com/NibrasAz7/mockupcraft/tree/main/docs/diecut-library",
+            );
         });
         if self.scene.diecut.is_some() {
             let mut remove = false;
@@ -1096,6 +1190,20 @@ impl App {
                     ui.add(
                         egui::Label::new(RichText::new(tr(lang, "Reference only / not folded geometry")).color(ACCENT)).wrap(),
                     );
+                    match mockupcraft::analyze_reverse_tuck(reference) {
+                        Ok(analysis) => {
+                            let width = analysis.panel_widths[analysis.front_panel];
+                            let depth = (analysis.panel_widths[1] + analysis.panel_widths[3]) * 0.5;
+                            ui.label(RichText::new(format!(
+                                "{} / {:.1} x {:.1} x {:.1} mm",
+                                tr(lang, "Reverse-tuck structure detected"),
+                                width, depth, analysis.body_height
+                            )).color(Color32::from_rgb(92, 205, 170)));
+                        }
+                        Err(_) => {
+                            ui.label(RichText::new(tr(lang, "Reverse-tuck panels not recognized")).color(MUTED));
+                        }
+                    }
                     ui.add(Slider::new(&mut reference.scale, 0.2..=4.).logarithmic(true).suffix("x").text(tr(lang, "Reference scale")));
                     localized_horizontal(ui, lang, |ui| {
                         for axis in 0..2 {
@@ -1525,6 +1633,13 @@ impl App {
         section(ui, lang, tr(lang, "FOLDING"));
         ui.add(Slider::new(&mut self.scene.fold, 0.0..=1.0).text(tr(lang, "Fold amount")))
             .on_hover_text(tr(lang, "0 is the open layout and 1 is the closed carton"));
+        if ui
+            .button(tr(lang, "Export folding strip..."))
+            .on_hover_text(tr(lang, "Save four snapshots from open layout to closed carton"))
+            .clicked()
+        {
+            self.export_fold_strip();
+        }
         ui.separator();
         section(ui, lang, tr(lang, "PAPER & LIGHT"));
         localized_horizontal(ui, lang, |ui| {
