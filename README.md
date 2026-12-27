@@ -72,6 +72,12 @@ Download the current build from [GitHub Releases](https://github.com/NibrasAz7/m
 
 Verify downloads against the release checksums before use.
 
+### In-app updates
+
+MockupCraft checks the public GitHub latest-release feed when it starts. The check sends only the application name/version required by GitHub; projects and artwork are not uploaded. When a newer stable release exists, the **Update** button opens a guided dialog. On Windows it can download the setup executable, verify it against the release `SHA256SUMS.txt`, require unsaved work to be saved, close MockupCraft, and open the installer. The installer is still unsigned, so Windows may ask for confirmation.
+
+Automatic installer download currently supports the Windows x64 setup asset. Portable ZIP users should note that the installer updates the Start-menu installation; replace the portable folder manually if they continue using that copy. Linux and macOS users can use the dialog to open the release notes, but no verified packages are published for those platforms yet.
+
 ## Build from source
 
 ### Prerequisites

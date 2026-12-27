@@ -13,6 +13,7 @@ mod production;
 mod project;
 mod solid;
 mod template;
+mod update;
 pub use diecut_analysis::{ArtworkSheetStructure, FlapRegion, ReverseTuckBake, ReverseTuckStructure, analyze_artwork_sheet, analyze_reverse_tuck, bake_reverse_tuck_artwork};
 pub use diecut_import::{DiecutReference, MAX_REFERENCE_FILE_BYTES, ReferenceKind, ReferencePath};
 pub use diecut_library::{DIECUT_LIBRARY, DiecutLibraryEntry, reverse_tuck_reference};
@@ -24,6 +25,10 @@ pub use project::Project;
 pub use solid::solid_cuboid_stl;
 pub use template::{
     Badge, CARTON_PRESETS, TEMPLATES, TemplateLayers, apply_template, preview_image,
+};
+pub use update::{
+    RELEASES_URL, ReleaseAsset, ReleaseInfo, check_latest_release, checksum_for,
+    download_windows_installer, newer_release, sha256_hex, windows_setup_asset,
 };
 
 pub const FACES: [&str; 6] = ["Front", "Right", "Back", "Left", "Lid", "Base"];

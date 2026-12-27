@@ -7,8 +7,8 @@ use eframe::egui::{
 };
 use image::{ImageReader, Limits, RgbaImage};
 use mockupcraft::{
-    Badge, CARTON_PRESETS, EditHistory, Layer, MaterialPreset, Project, Studio, TEMPLATES,
-    solid_cuboid_stl,
+    Badge, CARTON_PRESETS, EditHistory, Layer, MaterialPreset, Project, ReleaseInfo, Studio,
+    TEMPLATES, solid_cuboid_stl,
 };
 mod i18n;
 use i18n::{Language, face_name, tr};
@@ -45,6 +45,22 @@ enum ArtworkDrag {
     Rotate { angle: f32, pointer: f32 },
 }
 
+#[derive(Clone)]
+enum UpdateState {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(ReleaseInfo),
+    Downloading(ReleaseInfo),
+    Ready(ReleaseInfo, PathBuf),
+    Failed(String),
+}
+
+enum UpdateMessage {
+    Checked(Result<Option<ReleaseInfo>, String>),
+    Downloaded(Result<PathBuf, String>),
+}
+
 fn cross2(a: Vec2, b: Vec2) -> f32 {
     a.x * b.y - a.y * b.x
 }
@@ -72,7 +88,9 @@ fn main() -> eframe::Result {
                 style.spacing.interact_size.y = 26.;
                 style.spacing.slider_width = 118.;
             });
-            Ok(Box::new(App::new()))
+            let mut app = App::new();
+            app.start_update_check();
+            Ok(Box::new(app))
         }),
     )
 }
@@ -100,6 +118,9 @@ struct App {
     template_product: String,
     template_previews: HashMap<usize, TextureHandle>,
     artwork_drag: Option<ArtworkDrag>,
+    update_rx: Option<mpsc::Receiver<UpdateMessage>>,
+    update_state: UpdateState,
+    update_open: bool,
 }
 
 fn section(ui: &mut Ui, language: Language, label: &str) {
@@ -161,6 +182,49 @@ fn load_art(path: &Path) -> Result<RgbaImage, String> {
         .decode()
         .map(|image| image.into_rgba8())
         .map_err(|_| "Cannot read artwork. Use PNG or JPEG up to 8192 px per side.".into())
+}
+
+fn write_update_installer(filename: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let safe_name = !filename.is_empty()
+        && filename != "."
+        && filename != ".."
+        && filename.len() <= 160
+        && filename.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')
+        });
+    if !safe_name {
+        return Err("The release installer filename is not safe to write.".into());
+    }
+    let dir = std::env::temp_dir().join("MockupCraft-updates");
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("Cannot create the update folder: {error}"))?;
+    let path = dir.join(filename);
+    std::fs::write(&path, bytes)
+        .map_err(|error| format!("Cannot save the downloaded installer: {error}"))?;
+    Ok(path)
+}
+
+#[cfg(windows)]
+fn windows_installed_copy() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return true;
+    };
+    let Some(dir) = exe.parent() else {
+        return true;
+    };
+    std::fs::read_dir(dir)
+        .map(|entries| {
+            entries.filter_map(Result::ok).any(|entry| {
+                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                name.starts_with("unins") && name.ends_with(".exe")
+            })
+        })
+        .unwrap_or(true)
+}
+
+#[cfg(not(windows))]
+fn windows_installed_copy() -> bool {
+    true
 }
 
 fn mockupcraft_dir() -> PathBuf {
@@ -463,12 +527,101 @@ impl App {
             template_product: String::new(),
             template_previews: HashMap::new(),
             artwork_drag: None,
+            update_rx: None,
+            update_state: UpdateState::Idle,
+            update_open: false,
         }
     }
     fn set_language(&mut self, language: Language) {
         if self.language != language {
             self.language = language;
             save_language(language);
+        }
+    }
+
+    fn start_update_check(&mut self) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let result = mockupcraft::check_latest_release(env!("CARGO_PKG_VERSION"));
+            let _ = tx.send(UpdateMessage::Checked(result));
+        });
+        self.update_rx = Some(rx);
+        self.update_state = UpdateState::Checking;
+    }
+
+    fn start_update_download(&mut self, release: ReleaseInfo) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let thread_release = release.clone();
+        thread::spawn(move || {
+            let result = mockupcraft::download_windows_installer(&thread_release)
+                .and_then(|(filename, bytes)| write_update_installer(&filename, &bytes));
+            let _ = tx.send(UpdateMessage::Downloaded(result));
+        });
+        self.update_rx = Some(rx);
+        self.update_state = UpdateState::Downloading(release);
+    }
+
+    fn poll_update(&mut self) {
+        let received = self
+            .update_rx
+            .as_ref()
+            .map(|rx| rx.try_recv());
+        match received {
+            Some(Ok(UpdateMessage::Checked(result))) => {
+                self.update_rx = None;
+                match result {
+                    Ok(Some(release)) => {
+                        self.status = format!(
+                            "{}: {} → {}",
+                            tr(self.language, "Update available"),
+                            env!("CARGO_PKG_VERSION"),
+                            release.version
+                        );
+                        self.update_state = UpdateState::Available(release);
+                        self.update_open = true;
+                    }
+                    Ok(None) => {
+                        self.update_state = UpdateState::UpToDate;
+                        if self.update_open {
+                            self.status = tr(self.language, "MockupCraft is up to date").into();
+                        }
+                    }
+                    Err(error) => {
+                        self.update_state = UpdateState::Failed(error);
+                        if self.update_open {
+                            self.status = tr(self.language, "The update could not be completed").into();
+                        }
+                    }
+                }
+            }
+            Some(Ok(UpdateMessage::Downloaded(result))) => {
+                self.update_rx = None;
+                match result {
+                    Ok(path) => {
+                        if let UpdateState::Downloading(release) = self.update_state.clone() {
+                            self.status = tr(self.language, "Installer downloaded and verified").into();
+                            self.update_state = UpdateState::Ready(release, path);
+                        }
+                    }
+                    Err(error) => {
+                        self.update_state = UpdateState::Failed(error);
+                        self.status = tr(self.language, "The update download failed").into();
+                    }
+                }
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => {
+                self.update_rx = None;
+                if matches!(self.update_state, UpdateState::Checking | UpdateState::Downloading(_)) {
+                    self.update_state = UpdateState::Failed("The update worker stopped unexpectedly.".into());
+                }
+            }
+            Some(Err(mpsc::TryRecvError::Empty)) | None => {}
         }
     }
 
@@ -940,6 +1093,21 @@ impl App {
                 }
                 if ui.button(tr(lang, "Templates")).clicked() {
                     self.template_open = true;
+                }
+                let update_waiting = matches!(
+                    self.update_state,
+                    UpdateState::Available(_) | UpdateState::Ready(_, _)
+                );
+                let update_text = if update_waiting {
+                    RichText::new(tr(lang, "Update")).strong().color(ACCENT)
+                } else {
+                    RichText::new(tr(lang, "Update"))
+                };
+                if ui.button(update_text).clicked() {
+                    self.update_open = true;
+                    if matches!(self.update_state, UpdateState::Idle) {
+                        self.start_update_check();
+                    }
                 }
                 if ui
                     .selectable_label(self.language == Language::Arabic, "العربية")
@@ -1883,6 +2051,165 @@ impl App {
 }
 
 impl App {
+    fn update_window(&mut self, ctx: &egui::Context) {
+        if !self.update_open {
+            return;
+        }
+        let lang = self.language;
+        let state = self.update_state.clone();
+        let mut open = self.update_open;
+        let mut close = false;
+        egui::Window::new(tr(lang, "Software update"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_size([430., 300.])
+            .min_width(430.)
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new(tr(
+                        lang,
+                        "Checks the public GitHub release feed. No project or artwork data is uploaded.",
+                    ))
+                    .size(11.)
+                    .color(MUTED),
+                );
+                ui.add_space(8.);
+                match state {
+                    UpdateState::Idle => {
+                        ui.label(tr(lang, "Check GitHub for a newer stable release."));
+                        if ui.button(tr(lang, "Check for updates")).clicked() {
+                            self.start_update_check();
+                        }
+                    }
+                    UpdateState::Checking => {
+                        localized_horizontal(ui, lang, |ui| {
+                            ui.spinner();
+                            ui.label(tr(lang, "Checking GitHub releases..."));
+                        });
+                    }
+                    UpdateState::UpToDate => {
+                        ui.label(RichText::new(format!(
+                            "{} / {}",
+                            tr(lang, "MockupCraft is up to date"),
+                            env!("CARGO_PKG_VERSION")
+                        )).color(Color32::from_rgb(92, 205, 170)));
+                        if ui.button(tr(lang, "Check again")).clicked() {
+                            self.start_update_check();
+                        }
+                    }
+                    UpdateState::Failed(error) => {
+                        ui.label(RichText::new(tr(lang, "The update could not be completed")).color(ACCENT));
+                        ui.label(RichText::new(error).size(11.).color(MUTED));
+                        if ui.button(tr(lang, "Check again")).clicked() {
+                            self.start_update_check();
+                        }
+                    }
+                    UpdateState::Available(release) => {
+                        ui.label(RichText::new(format!(
+                            "{}: {} → {}",
+                            tr(lang, "Update available"),
+                            env!("CARGO_PKG_VERSION"),
+                            release.version
+                        )).strong().color(ACCENT));
+                        ui.label(tr(lang, "A newer stable release is available on GitHub."));
+                        ui.add_space(5.);
+                        if cfg!(windows) {
+                            ui.label(
+                                RichText::new(tr(
+                                    lang,
+                                    "Windows may ask for confirmation because the installer is not yet code-signed.",
+                                ))
+                                .size(11.)
+                                .color(MUTED),
+                            );
+                            let has_installer = mockupcraft::windows_setup_asset(&release).is_some();
+                            if ui
+                                .add_enabled(has_installer, Button::new(tr(lang, "Download and install")))
+                                .clicked()
+                            {
+                                self.start_update_download(release.clone());
+                            }
+                            if !has_installer {
+                                ui.label(RichText::new(tr(lang, "This release does not include a Windows installer")).color(ACCENT));
+                            }
+                            if !windows_installed_copy() {
+                                ui.label(
+                                    RichText::new(tr(
+                                        lang,
+                                        "Portable note: the update installs the Start-menu copy; replace the portable folder manually if you keep using it.",
+                                    ))
+                                    .size(11.)
+                                    .color(MUTED),
+                                );
+                            }
+                        } else {
+                            ui.label(tr(lang, "Automatic installer download is currently available only on Windows."));
+                        }
+                        ui.hyperlink_to(tr(lang, "View release notes"), release.html_url.clone());
+                    }
+                    UpdateState::Downloading(_) => {
+                        localized_horizontal(ui, lang, |ui| {
+                            ui.spinner();
+                            ui.label(tr(lang, "Downloading and verifying the installer..."));
+                        });
+                        ui.label(
+                            RichText::new(tr(lang, "Keep MockupCraft open while the update downloads."))
+                                .size(11.)
+                                .color(MUTED),
+                        );
+                    }
+                    UpdateState::Ready(release, path) => {
+                        ui.label(RichText::new(format!(
+                            "{} / {}",
+                            tr(lang, "Installer downloaded and verified"),
+                            release.version
+                        )).color(Color32::from_rgb(92, 205, 170)));
+                        ui.label(tr(lang, "MockupCraft will close so the installer can replace it."));
+                        if self.dirty {
+                            ui.label(RichText::new(tr(lang, "Save your project before installing.")).color(ACCENT));
+                            if ui.button(tr(lang, "Save project")).clicked() {
+                                self.save_project(false);
+                            }
+                        }
+                        #[cfg(windows)]
+                        {
+                            if ui
+                                .add_enabled(!self.dirty, Button::new(tr(lang, "Install now")))
+                                .clicked()
+                            {
+                                match std::process::Command::new(&path).spawn() {
+                                    Ok(_) => {
+                                        self.status = tr(lang, "The installer is open").into();
+                                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                                    }
+                                    Err(error) => {
+                                        self.update_state = UpdateState::Failed(format!(
+                                            "Could not start the installer: {error}"
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = path;
+                            ui.label(tr(lang, "Automatic installation is currently available only on Windows."));
+                        }
+                        ui.hyperlink_to(tr(lang, "View release notes"), release.html_url.clone());
+                    }
+                }
+                ui.separator();
+                localized_horizontal(ui, lang, |ui| {
+                    ui.hyperlink_to(tr(lang, "GitHub releases"), mockupcraft::RELEASES_URL);
+                    if ui.button(tr(lang, "Not now")).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        self.update_open = open && !close;
+    }
+
     fn template_window(&mut self, ctx: &egui::Context) {
         if !self.template_open {
             return;
@@ -2030,6 +2357,10 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let lang = self.language;
+        self.poll_update();
+        if self.update_rx.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+        }
         if ui.input(|i| i.viewport().close_requested()) && self.dirty {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -2105,6 +2436,7 @@ impl eframe::App for App {
         center_ui.shrink_clip_rect(center_rect);
         self.canvas(&mut center_ui, &before);
         self.template_window(ui.ctx());
+        self.update_window(ui.ctx());
         if ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Z)) {
             self.undo();
         }
@@ -2155,6 +2487,17 @@ impl eframe::App for App {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+
+    #[test]
+    fn unsafe_update_installer_names_are_rejected() {
+        assert!(write_update_installer("../setup.exe", b"x").is_err());
+        assert!(write_update_installer("..", b"x").is_err());
+        assert!(write_update_installer("bad name.exe", b"x").is_err());
+        let name = format!("MockupCraft-test-{}-Setup.exe", std::process::id());
+        let path = write_update_installer(&name, b"x").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"x");
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn recovered_autosave_starts_dirty() {
