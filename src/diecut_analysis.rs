@@ -542,7 +542,11 @@ pub fn bake_reverse_tuck_artwork(
     // uses face ids front=0, right=1, back=2, left=3.
     let face_for_panel = [2, 1, 0, 3];
     let mut source_edges = Vec::with_capacity(5);
-    let mut source_x = sheet.body_x + sheet.glue_width;
+    let mut source_x = if structure.glue_left {
+        sheet.body_x + sheet.glue_width
+    } else {
+        sheet.body_x
+    };
     source_edges.push(source_x.round() as i32);
     for width in sheet.panel_widths {
         source_x += width;
