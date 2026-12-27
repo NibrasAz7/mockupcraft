@@ -21,10 +21,10 @@ fn applying_full_template_coordinates_faces_without_wrap() {
     let name = apply_template(&mut scene, 0, 0, true, "Aster", "Roast").unwrap();
     assert_eq!(name, "Roast Ember");
     assert_eq!(scene.coverage, ArtworkCoverage::Separate);
-    for face in 0..6 {
-        assert!(scene.layers[face].image.is_some());
-        assert_eq!(scene.layers[face].scale, 1.);
-        assert_eq!(scene.layers[face].offset, [0., 0.]);
+    for layer in &scene.layers {
+        assert!(layer.image.is_some());
+        assert_eq!(layer.scale, 1.);
+        assert_eq!(layer.offset, [0., 0.]);
     }
     assert!(scene.artwork_dpi(0).unwrap() >= 240.);
 }
