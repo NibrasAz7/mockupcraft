@@ -7,6 +7,8 @@ mod diecut_import;
 mod diecut_library;
 mod dieline;
 mod fold;
+mod handoff;
+pub mod i18n;
 mod lettering;
 mod material;
 mod production;
@@ -19,6 +21,7 @@ pub use diecut_import::{DiecutReference, MAX_REFERENCE_FILE_BYTES, ReferenceKind
 pub use diecut_library::{DIECUT_LIBRARY, DiecutLibraryEntry, reverse_tuck_reference};
 pub use dieline::{DiecutOptions, Dieline};
 pub use fold::{FoldPanel, FoldSurface, panels_for, straight_tuck_panels};
+pub use handoff::{Audience, JobDetails, JobSnapshot};
 pub use material::{MaterialPreset, MaterialSpec};
 pub use production::Construction;
 pub use project::Project;

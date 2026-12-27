@@ -10,8 +10,7 @@ use mockupcraft::{
     ArtworkCoverage, Badge, CARTON_PRESETS, EditHistory, Layer, MaterialPreset, Project, ReleaseInfo, Studio,
     TEMPLATES, solid_cuboid_stl,
 };
-mod i18n;
-use i18n::{Language, face_name, tr};
+use mockupcraft::i18n::{Language, face_name, tr};
 use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use std::{
     collections::HashMap,
