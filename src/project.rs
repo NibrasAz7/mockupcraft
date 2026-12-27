@@ -3,7 +3,7 @@ use image::{ImageReader, Limits};
 use serde::{Deserialize, Serialize};
 use std::{io::Cursor, path::Path, sync::Arc};
 
-use crate::{DiecutReference, Layer, MaterialPreset, Studio};
+use crate::{ArtworkCoverage, DiecutReference, Layer, MaterialPreset, Studio};
 
 pub const PROJECT_VERSION: u32 = 3;
 const MAX_PROJECT_BYTES: usize = 384 * 1024 * 1024;
@@ -266,6 +266,8 @@ struct StudioData {
     background: Option<[u8; 3]>,
     shadow: bool,
     wrap: bool,
+    #[serde(default)]
+    coverage: String,
     #[serde(default = "default_stock_thickness")]
     stock_thickness: f64,
     #[serde(default = "default_bleed")]
@@ -309,7 +311,8 @@ impl StudioData {
             satin: scene.satin,
             background: scene.background,
             shadow: scene.shadow,
-            wrap: scene.wrap,
+            wrap: scene.coverage == ArtworkCoverage::FrontRight,
+            coverage: scene.coverage.key().to_owned(),
             stock_thickness: scene.stock_thickness,
             bleed: scene.bleed,
             safe_margin: scene.safe_margin,
@@ -337,6 +340,12 @@ impl StudioData {
             .collect::<Result<Vec<_>, _>>()?
             .try_into()
             .map_err(|_| "Project does not contain six carton faces.".to_owned())?;
+        let coverage = if self.coverage.is_empty() {
+            if self.wrap { ArtworkCoverage::FrontRight } else { ArtworkCoverage::Separate }
+        } else {
+            ArtworkCoverage::from_key(&self.coverage)
+                .ok_or_else(|| format!("Project contains an unknown artwork coverage: {}", self.coverage))?
+        };
         Ok(Studio {
             construction: self.construction,
             crease_allowance: self.crease_allowance,
@@ -351,7 +360,7 @@ impl StudioData {
             satin: self.satin,
             background: self.background,
             shadow: self.shadow,
-            wrap: self.wrap,
+            coverage,
             stock_thickness: self.stock_thickness,
             bleed: self.bleed,
             safe_margin: self.safe_margin,

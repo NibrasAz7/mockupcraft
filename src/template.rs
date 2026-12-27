@@ -4,7 +4,7 @@ use image::{Rgba, RgbaImage, imageops};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::{Layer, Studio};
+use crate::{ArtworkCoverage, Layer, Studio};
 
 const PHOTO_LICENSE: &str = "Unsplash License — free for commercial use; attribution not required";
 const FONT_BOLD: &[u8] = include_bytes!("../assets/fonts/Montserrat-Bold.ttf");
@@ -688,10 +688,10 @@ pub fn apply_template(
     if !full_carton && !scene.construction.has_face(active_face) {
         return None;
     }
-    if !full_carton && active_face == 1 && scene.wrap {
-        scene.wrap = false;
+    if !full_carton && scene.shares_face_artwork(active_face) {
+        scene.coverage = ArtworkCoverage::Separate;
     }
-    let faces: &[usize] = if full_carton { &[0, 1, 2, 3, 4] } else { &[active_face] };
+    let faces: &[usize] = if full_carton { &[0, 1, 2, 3, 4, 5] } else { &[active_face] };
     for &face in faces {
         if !scene.construction.has_face(face) {
             continue;
@@ -705,7 +705,7 @@ pub fn apply_template(
         };
     }
     if full_carton {
-        scene.wrap = false;
+        scene.coverage = ArtworkCoverage::Separate;
     }
     Some(spec.name)
 }

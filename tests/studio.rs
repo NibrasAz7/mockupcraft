@@ -1,5 +1,5 @@
 use image::{Rgba, RgbaImage};
-use mockupcraft::{MaterialPreset, Studio};
+use mockupcraft::{ArtworkCoverage, MaterialPreset, Studio};
 
 
 
@@ -34,7 +34,7 @@ fn artwork_transform_reports_clockwise_rotated_bounds_in_face_millimetres() {
 
 #[test]
 fn artwork_transform_uses_wrapped_right_face_coordinates() {
-    let mut scene = Studio { wrap: true, ..Default::default() };
+    let mut scene = Studio { coverage: ArtworkCoverage::FrontRight, ..Default::default() };
     scene.place(0, RgbaImage::from_pixel(20, 10, Rgba([255, 0, 0, 255])));
     let transform = scene.artwork_transform(1).unwrap();
     assert!((transform.center[0] + 20.).abs() < 0.001);
@@ -166,7 +166,7 @@ fn png_preserves_exact_backdrop_and_alpha() {
 #[test]
 fn wrap_continues_at_the_right_edge_without_restarting() {
     let mut s = Studio {
-        wrap: true,
+        coverage: ArtworkCoverage::FrontRight,
         ..Default::default()
     };
     s.place(
@@ -176,6 +176,206 @@ fn wrap_continues_at_the_right_edge_without_restarting() {
     assert_eq!(s.paper(0, 0.995, 0.5)[0], 99);
     assert_eq!(s.paper(1, 0.01, 0.5)[0], 100);
     assert_eq!(s.paper(1, 0.99, 0.5)[0], 159);
+}
+
+
+#[test]
+fn side_band_uses_one_continuous_strip_across_all_vertical_faces() {
+    let mut image = RgbaImage::from_pixel(320, 160, Rgba([0, 0, 0, 255]));
+    for (x, _y, pixel) in image.enumerate_pixels_mut() {
+        *pixel = Rgba(match x {
+            0..=59 => [210, 30, 30, 255],
+            60..=159 => [30, 180, 60, 255],
+            160..=219 => [40, 80, 220, 255],
+            _ => [230, 200, 30, 255],
+        });
+    }
+    let mut scene = Studio {
+        coverage: ArtworkCoverage::SideBand,
+        ..Default::default()
+    };
+    scene.place(0, image);
+    assert_eq!(scene.paper(3, 0.5, 0.5), [210, 30, 30]);
+    assert_eq!(scene.paper(0, 0.5, 0.5), [30, 180, 60]);
+    assert_eq!(scene.paper(1, 0.5, 0.5), [40, 80, 220]);
+    assert_eq!(scene.paper(2, 0.5, 0.5), [230, 200, 30]);
+}
+
+#[test]
+fn full_net_maps_one_artwork_sheet_to_all_six_faces() {
+    let mut image = RgbaImage::from_pixel(320, 280, Rgba([0, 0, 0, 255]));
+    let fill = |image: &mut RgbaImage, x0: u32, x1: u32, y0: u32, y1: u32, color: [u8; 4]| {
+        for x in x0..x1 {
+            for y in y0..y1 {
+                image.put_pixel(x, y, Rgba(color));
+            }
+        }
+    };
+    fill(&mut image, 0, 60, 60, 220, [210, 30, 30, 255]);
+    fill(&mut image, 60, 160, 60, 220, [30, 180, 60, 255]);
+    fill(&mut image, 160, 220, 60, 220, [40, 80, 220, 255]);
+    fill(&mut image, 220, 320, 60, 220, [230, 200, 30, 255]);
+    fill(&mut image, 60, 160, 0, 60, [30, 200, 220, 255]);
+    fill(&mut image, 60, 160, 220, 280, [210, 30, 200, 255]);
+    let mut scene = Studio {
+        coverage: ArtworkCoverage::FullNet,
+        ..Default::default()
+    };
+    scene.place(0, image);
+    assert_eq!(scene.paper(3, 0.5, 0.5), [210, 30, 30]);
+    assert_eq!(scene.paper(0, 0.5, 0.5), [30, 180, 60]);
+    assert_eq!(scene.paper(1, 0.5, 0.5), [40, 80, 220]);
+    assert_eq!(scene.paper(2, 0.5, 0.5), [230, 200, 30]);
+    assert_eq!(scene.paper(4, 0.5, 0.5), [30, 200, 220]);
+    assert_eq!(scene.paper(5, 0.5, 0.5), [210, 30, 200]);
+}
+
+
+#[test]
+fn full_net_compacts_missing_top_and_base_panels() {
+    let mut sleeve_image = RgbaImage::from_pixel(320, 160, Rgba([0, 0, 0, 255]));
+    for x in 60..160 {
+        for y in 0..160 {
+            sleeve_image.put_pixel(x, y, Rgba([30, 180, 60, 255]));
+        }
+    }
+    let mut sleeve = Studio {
+        construction: mockupcraft::Construction::Sleeve,
+        coverage: ArtworkCoverage::FullNet,
+        ..Default::default()
+    };
+    sleeve.place(0, sleeve_image);
+    assert_eq!(sleeve.net_size().y, 160.);
+    assert_eq!(sleeve.paper(0, 0.5, 0.5), [30, 180, 60]);
+
+    let mut open_top_image = RgbaImage::from_pixel(320, 220, Rgba([0, 0, 0, 255]));
+    for x in 60..160 {
+        for y in 160..220 {
+            open_top_image.put_pixel(x, y, Rgba([210, 30, 200, 255]));
+        }
+    }
+    let mut open_top = Studio {
+        construction: mockupcraft::Construction::OpenTop,
+        coverage: ArtworkCoverage::FullNet,
+        ..Default::default()
+    };
+    open_top.place(0, open_top_image);
+    assert_eq!(open_top.net_size().y, 220.);
+    assert_eq!(open_top.paper(5, 0.5, 0.5), [210, 30, 200]);
+}
+
+#[test]
+fn legacy_wrapped_project_migrates_to_front_right_coverage() {
+    let scene = Studio {
+        coverage: ArtworkCoverage::FrontRight,
+        ..Default::default()
+    };
+    let encoded = mockupcraft::Project::from_scene(scene, 0).encode().unwrap();
+    let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    for variant in value["variants"].as_array_mut().unwrap() {
+        variant["scene"].as_object_mut().unwrap().remove("coverage");
+    }
+    let migrated = serde_json::to_string(&value).unwrap();
+    let decoded = mockupcraft::Project::decode(&migrated).unwrap();
+    assert_eq!(decoded.current_scene().coverage, ArtworkCoverage::FrontRight);
+}
+
+
+#[test]
+fn continuous_coverage_does_not_flag_fold_edges_as_trim() {
+    let image = RgbaImage::from_pixel(320, 160, Rgba([50, 80, 120, 255]));
+    let mut side = Studio {
+        coverage: ArtworkCoverage::SideBand,
+        ..Default::default()
+    };
+    side.place(0, image);
+    let front = side.artwork_print_check(0).unwrap();
+    assert!(!front.flagged[0]);
+    assert!(!front.flagged[1]);
+    assert!(front.flagged[2]);
+    assert!(front.flagged[3]);
+
+    side.layers[0].scale = 0.5;
+    side.layers[0].offset[0] = -78.;
+    assert!(side.artwork_print_check(3).unwrap().flagged[0]);
+    side.layers[0].offset[0] = 78.;
+    assert!(side.artwork_print_check(2).unwrap().flagged[1]);
+
+    let image = RgbaImage::from_pixel(320, 280, Rgba([50, 80, 120, 255]));
+    let mut net = Studio {
+        coverage: ArtworkCoverage::FullNet,
+        ..Default::default()
+    };
+    net.place(0, image);
+    assert!(net.artwork_print_check(0).unwrap().flagged.iter().all(|flag| !flag));
+    let lid = net.artwork_print_check(4).unwrap();
+    assert!(!lid.flagged[3]);
+    assert!(lid.flagged[2]);
+
+    net.layers[0].scale = 0.5;
+    net.layers[0].offset[0] = -78.;
+    assert!(net.artwork_print_check(3).unwrap().flagged[0]);
+    net.layers[0].offset[0] = 78.;
+    assert!(net.artwork_print_check(2).unwrap().flagged[1]);
+}
+
+#[test]
+fn coverage_choice_roundtrips_in_projects() {
+    let scene = Studio {
+        coverage: ArtworkCoverage::SideBand,
+        ..Default::default()
+    };
+    let encoded = mockupcraft::Project::from_scene(scene, 0).encode().unwrap();
+    let decoded = mockupcraft::Project::decode(&encoded).unwrap();
+    assert_eq!(decoded.current_scene().coverage, ArtworkCoverage::SideBand);
+}
+
+
+#[test]
+fn sample_carton_covers_all_six_faces() {
+    let mut scene = Studio::sample();
+    assert!(scene.layers.iter().all(|layer| layer.image.is_some()));
+    let tile = 320;
+    let mut sheet = RgbaImage::from_pixel(tile * 4, tile, Rgba([239, 236, 228, 255]));
+    for (index, (yaw, pitch)) in [(32., 18.), (-32., 18.), (180., 18.), (32., -58.)].into_iter().enumerate() {
+        scene.yaw = yaw;
+        scene.pitch = pitch;
+        image::imageops::overlay(&mut sheet, &scene.render(tile), index as i64 * tile as i64, 0);
+    }
+    sheet.save("target/sample-six-face-preview.png").unwrap();
+}
+
+
+#[test]
+fn full_net_preview_contact_sheet_is_written() {
+    let mut image = RgbaImage::from_pixel(320, 280, Rgba([240, 236, 224, 255]));
+    let fill = |image: &mut RgbaImage, x0: u32, x1: u32, y0: u32, y1: u32, color: [u8; 4]| {
+        for x in x0..x1 {
+            for y in y0..y1 {
+                image.put_pixel(x, y, Rgba(color));
+            }
+        }
+    };
+    fill(&mut image, 0, 60, 60, 220, [154, 52, 48, 255]);
+    fill(&mut image, 60, 160, 60, 220, [226, 111, 55, 255]);
+    fill(&mut image, 160, 220, 60, 220, [238, 181, 64, 255]);
+    fill(&mut image, 220, 320, 60, 220, [66, 125, 104, 255]);
+    fill(&mut image, 60, 160, 0, 60, [36, 71, 83, 255]);
+    fill(&mut image, 60, 160, 220, 280, [74, 48, 82, 255]);
+    let mut scene = Studio {
+        coverage: ArtworkCoverage::FullNet,
+        ..Default::default()
+    };
+    scene.place(0, image);
+    let tile = 384;
+    let mut sheet = RgbaImage::from_pixel(tile * 4, tile, Rgba([239, 236, 228, 255]));
+    for (index, (yaw, pitch)) in [(32., 18.), (-32., 18.), (180., 18.), (32., -58.)].into_iter().enumerate() {
+        scene.yaw = yaw;
+        scene.pitch = pitch;
+        image::imageops::overlay(&mut sheet, &scene.render(tile), index as i64 * tile as i64, 0);
+    }
+    std::fs::create_dir_all("target").unwrap();
+    sheet.save("target/fullnet-preview.png").unwrap();
 }
 
 #[test]

@@ -17,9 +17,9 @@ Mark each feature **Essential**, **Useful** or **Can wait**, and add any notes. 
 | 01 | ✅ | Choose a carton and enter width, depth and height with a diagram showing each measurement. | |
 | 02 | ✅ | Drag artwork from my computer onto the front, side or lid, or choose it from my files, without uploading it. | |
 | 03 | ✅ | Move artwork directly on the carton or flat view, resize it from corner handles, rotate it from the rotation handle, and align it to edges without stretching my logo. Keyboard-style Ctrl/Shift + scroll adjustments are also available. | |
-| 04 | ✅ | Wrap one design from the front onto the side and check that lines meet across the corner. | |
+| 04 | ✅ | Use one continuous design from front onto right, around all four vertical faces, or across all six outer faces in the flat layout. The app shows the required artwork-sheet dimensions. | |
 | 05 | ✅ | See the flat design alongside the carton. Select a face in either view and see it highlighted in both. | |
-| 06 | ✅ | Turn and zoom in on the carton to check Arabic and English lettering on the lid, back and sides. | |
+| 06 | ✅ | Turn and zoom in on the carton, or jump directly to front, right, back, left, lid and base views, to check Arabic and English lettering. | |
 | 07 | ✅ | Try matte or satin paper, change the light direction and soften the shadow. | |
 | 08 | ✅ | Save a camera angle in the project and duplicate the design for a second flavour without changing position, size or lighting. | |
 | 09 | ✅ | Export a high-resolution PNG with a transparent or coloured background, optional shadow and no guides. | |

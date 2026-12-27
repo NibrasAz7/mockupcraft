@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 use image::{ImageReader, Limits, RgbaImage};
 use mockupcraft::{
-    Badge, CARTON_PRESETS, EditHistory, Layer, MaterialPreset, Project, ReleaseInfo, Studio,
+    ArtworkCoverage, Badge, CARTON_PRESETS, EditHistory, Layer, MaterialPreset, Project, ReleaseInfo, Studio,
     TEMPLATES, solid_cuboid_stl,
 };
 mod i18n;
@@ -63,6 +63,24 @@ enum UpdateMessage {
 
 fn cross2(a: Vec2, b: Vec2) -> f32 {
     a.x * b.y - a.y * b.x
+}
+
+fn coverage_name(coverage: ArtworkCoverage) -> &'static str {
+    match coverage {
+        ArtworkCoverage::Separate => "Separate faces",
+        ArtworkCoverage::FrontRight => "Front + right",
+        ArtworkCoverage::SideBand => "Side band",
+        ArtworkCoverage::FullNet => "Six-face net",
+    }
+}
+
+fn coverage_help(coverage: ArtworkCoverage) -> &'static str {
+    match coverage {
+        ArtworkCoverage::Separate => "Each face has its own image.",
+        ArtworkCoverage::FrontRight => "One image continues from front onto right.",
+        ArtworkCoverage::SideBand => "One image wraps around all four vertical faces.",
+        ArtworkCoverage::FullNet => "One image covers all outer faces in the flat layout.",
+    }
 }
 
 fn main() -> eframe::Result {
@@ -269,21 +287,24 @@ struct ArtworkOverlay {
     rotate_handle: Option<Pos2>,
 }
 
-fn clip_polygon_vertical(points: &[[f32; 2]], boundary: f32, keep_greater: bool) -> Vec<[f32; 2]> {
+fn clip_polygon_axis(points: &[[f32; 2]], axis: usize, boundary: f32, keep_greater: bool) -> Vec<[f32; 2]> {
     if points.is_empty() {
         return Vec::new();
     }
-    let inside = |point: [f32; 2]| if keep_greater { point[0] >= boundary } else { point[0] <= boundary };
+    let inside = |point: [f32; 2]| if keep_greater { point[axis] >= boundary } else { point[axis] <= boundary };
     let mut output = Vec::new();
     let mut previous = *points.last().unwrap();
     let mut previous_inside = inside(previous);
     for current in points.iter().copied() {
         let current_inside = inside(current);
         if current_inside != previous_inside {
-            let delta = current[0] - previous[0];
+            let delta = current[axis] - previous[axis];
             if delta.abs() > 1e-6 {
-                let t = (boundary - previous[0]) / delta;
-                output.push([boundary, previous[1] + (current[1] - previous[1]) * t]);
+                let t = (boundary - previous[axis]) / delta;
+                let mut intersection = previous;
+                intersection[axis] = boundary;
+                intersection[1 - axis] = previous[1 - axis] + (current[1 - axis] - previous[1 - axis]) * t;
+                output.push(intersection);
             }
         }
         if current_inside {
@@ -293,6 +314,13 @@ fn clip_polygon_vertical(points: &[[f32; 2]], boundary: f32, keep_greater: bool)
         previous_inside = current_inside;
     }
     output
+}
+
+fn clip_polygon_rect(points: &[[f32; 2]], width: f32, height: f32) -> Vec<[f32; 2]> {
+    let points = clip_polygon_axis(points, 0, 0., true);
+    let points = clip_polygon_axis(&points, 0, width, false);
+    let points = clip_polygon_axis(&points, 1, 0., true);
+    clip_polygon_axis(&points, 1, height, false)
 }
 
 fn artwork_overlay(
@@ -308,52 +336,35 @@ fn artwork_overlay(
         let uv = vec2(mm[0] / size.x, mm[1] / size.y);
         rect.min + (face.origin + face.across * uv.x + face.down * uv.y) * edge
     };
-    let seam = if scene.wrap && scene.layer_id(active) == 0 {
-        match active {
-            0 => Some((transform.face_size[0], false)),
-            1 => Some((0., true)),
-            _ => None,
-        }
+    let clip_shared = scene.coverage != ArtworkCoverage::Separate;
+    let outline_mm = if clip_shared {
+        clip_polygon_rect(&transform.polygon, transform.face_size[0], transform.face_size[1])
     } else {
-        None
+        transform.polygon.to_vec()
     };
-    let in_visible_plane = |mm: [f32; 2]| {
-        seam.is_none_or(|(boundary, keep_greater)| {
-            if keep_greater { mm[0] >= boundary - 0.001 } else { mm[0] <= boundary + 0.001 }
-        })
-    };
-    let outline_mm = seam.map_or_else(
-        || transform.polygon.to_vec(),
-        |(boundary, keep_greater)| clip_polygon_vertical(&transform.polygon, boundary, keep_greater),
-    );
     let outline = outline_mm.iter().map(|mm| project(*mm)).collect::<Vec<_>>();
     let corners = transform
         .polygon
         .iter()
-        .filter(|mm| in_visible_plane(**mm))
         .map(|mm| project(*mm))
         .collect::<Vec<_>>();
     let top_mm = [
         (transform.polygon[0][0] + transform.polygon[1][0]) * 0.5,
         (transform.polygon[0][1] + transform.polygon[1][1]) * 0.5,
     ];
-    let (rotate_anchor, rotate_handle) = if in_visible_plane(top_mm) {
-        let top = project(top_mm);
-        let first = project(transform.polygon[0]);
-        let second = project(transform.polygon[1]);
-        let along = second - first;
-        let mut outward = if along.length_sq() > 0.01 {
-            vec2(along.y, -along.x).normalized()
-        } else {
-            vec2(0., -1.)
-        };
-        if outward.dot(face.down) > 0. {
-            outward = -outward;
-        }
-        (Some(top), Some(top + outward * 30.))
+    let top = project(top_mm);
+    let first = project(transform.polygon[0]);
+    let second = project(transform.polygon[1]);
+    let along = second - first;
+    let mut outward = if along.length_sq() > 0.01 {
+        vec2(along.y, -along.x).normalized()
     } else {
-        (None, None)
+        vec2(0., -1.)
     };
+    if outward.dot(face.down) > 0. {
+        outward = -outward;
+    }
+    let (rotate_anchor, rotate_handle) = (Some(top), Some(top + outward * 30.));
     Some(ArtworkOverlay {
         transform,
         corners,
@@ -839,7 +850,7 @@ impl App {
                 self.scene.construction = mockupcraft::Construction::StraightTuck;
                 self.scene.dimensions = bake.dimensions;
                 self.scene.layers = Default::default();
-                self.scene.wrap = false;
+                self.scene.coverage = ArtworkCoverage::Separate;
                 self.active = 0;
                 for (face, image) in bake.faces {
                     self.scene.place(face, image);
@@ -1129,18 +1140,10 @@ impl App {
     }
     fn layout_map(&mut self, ui: &mut Ui) {
         let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 154.), Sense::hover());
-        let [w, d, h] = self.scene.dimensions.map(|x| x as f32);
-        let bounds = vec2(2. * (w + d), h + 2. * d);
+        let bounds = self.scene.net_size();
         let k = (area.width() / bounds.x).min(area.height() / bounds.y);
         let start = area.center() - bounds * k * 0.5;
-        let offsets = [
-            (d, d),
-            (d + w, d),
-            (2. * d + w, d),
-            (0., d),
-            (d, 0.),
-            (d, d + h),
-        ];
+        let offsets: [Vec2; 6] = std::array::from_fn(|face| self.scene.net_offset(face));
         if self.flat.is_empty() {
             for id in 0..6 {
                 let sz = self.scene.face_size(id);
@@ -1157,11 +1160,11 @@ impl App {
                 self.flat.push(image_texture(ui, &pixels));
             }
         }
-        for (id, (x, y)) in offsets.into_iter().enumerate() {
+        for (id, offset) in offsets.into_iter().enumerate() {
             if !self.scene.construction.has_face(id) {
                 continue;
             }
-            let r = Rect::from_min_size(start + vec2(x, y) * k, self.scene.face_size(id) * k);
+            let r = Rect::from_min_size(start + offset * k, self.scene.face_size(id) * k);
             let response = ui
                 .interact(r, ui.scope_id().with(id), Sense::click_and_drag())
                 .on_hover_text(face_name(self.language, id));
@@ -1298,10 +1301,29 @@ impl App {
         if previous != self.active {
             self.scene.reveal(self.active);
         }
-        ui.checkbox(&mut self.scene.wrap, tr(lang, "Wrap front onto right side"))
-            .on_hover_text(
-                "Uses one image across both faces. Turn off to restore the separate side artwork.",
+        localized_horizontal(ui, lang, |ui| {
+            ui.label(tr(lang, "Coverage"))
+                .on_hover_text(tr(lang, "Choose separate or continuous artwork. Shared modes use the front layer; hidden face images return in Separate mode"));
+            egui::ComboBox::from_id_salt("coverage")
+                .width(112.)
+                .selected_text(tr(lang, coverage_name(self.scene.coverage)))
+                .show_ui(ui, |ui| {
+                    for coverage in ArtworkCoverage::ALL {
+                        ui.selectable_value(&mut self.scene.coverage, coverage, tr(lang, coverage_name(coverage)));
+                    }
+                });
+        });
+        ui.add(
+            egui::Label::new(RichText::new(tr(lang, coverage_help(self.scene.coverage))).size(11.).color(MUTED)).wrap(),
+        );
+        if self.scene.coverage != ArtworkCoverage::Separate {
+            let sheet = self.scene.coverage_size();
+            ui.label(
+                RichText::new(format!("{}: {:.0} × {:.0} mm", tr(lang, "Artwork sheet"), sheet.x, sheet.y))
+                    .size(11.)
+                    .color(ACCENT),
             );
+        }
         localized_horizontal(ui, lang, |ui| {
             if ui.button(tr(lang, "Import diecut PDF/SVG/DXF...")).clicked()
                 && let Some(path) = FileDialog::new()
@@ -1582,7 +1604,7 @@ impl App {
         localized_horizontal(ui, lang, |ui| {
             if ui.button(tr(lang, "Blank carton")).clicked() {
                 self.scene.layers = Default::default();
-                self.scene.wrap = false;
+                self.scene.coverage = ArtworkCoverage::Separate;
                 self.status = tr(self.language, "Blank carton").into();
             }
             if ui.button(tr(lang, "Load sample")).clicked() {
@@ -1760,8 +1782,22 @@ impl App {
         let lang = self.language;
         section(ui, lang, tr(lang, "CAMERA"));
         localized_horizontal(ui, lang, |ui| {
-            for (name, yaw, pitch) in [(tr(lang, "Front"), 0., 0.), (tr(lang, "Angle"), 32., 18.), (tr(lang, "Camera top"), 0., 90.)] {
-                if ui.button(name).clicked() {
+            if ui.button(tr(lang, "Angle")).clicked() {
+                self.scene.yaw = 32.;
+                self.scene.pitch = 18.;
+                self.scene.zoom = 1.;
+            }
+            for face in [0, 1, 2] {
+                if ui.button(face_name(lang, face)).clicked() {
+                    self.scene.yaw = [0., 90., 180.][face];
+                    self.scene.pitch = 0.;
+                    self.scene.zoom = 1.;
+                }
+            }
+        });
+        localized_horizontal(ui, lang, |ui| {
+            for (face, yaw, pitch) in [(3, -90., 0.), (4, 0., 90.), (5, 0., -90.)] {
+                if ui.button(face_name(lang, face)).clicked() {
                     self.scene.yaw = yaw;
                     self.scene.pitch = pitch;
                     self.scene.zoom = 1.;
@@ -2469,7 +2505,8 @@ impl eframe::App for App {
         }
         if before.layers != self.scene.layers
             || before.material != self.scene.material
-            || before.wrap != self.scene.wrap
+            || before.coverage != self.scene.coverage
+            || before.construction != self.scene.construction
             || before.dimensions != self.scene.dimensions
         {
             self.flat.clear();

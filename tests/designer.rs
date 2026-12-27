@@ -1,6 +1,6 @@
 use image::{Rgba, RgbaImage};
 use mockupcraft::{
-    Badge, Construction, MaterialPreset, Project, Studio, apply_template, panels_for,
+    ArtworkCoverage, Badge, Construction, MaterialPreset, Project, Studio, apply_template, panels_for,
 };
 
 #[test]
@@ -70,7 +70,7 @@ fn printer_profile_changes_four_pitches_but_not_finished_size() {
 #[test]
 fn wrapped_seam_is_not_a_trim_edge() {
     let mut scene = Studio {
-        wrap: true,
+        coverage: ArtworkCoverage::FrontRight,
         ..Default::default()
     };
     scene.place(0, RgbaImage::from_pixel(160, 160, Rgba([0, 0, 0, 255])));

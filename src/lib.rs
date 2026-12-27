@@ -71,6 +71,38 @@ pub struct ArtworkPrintCheck {
     pub edge_issues: usize,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArtworkCoverage {
+    #[default]
+    Separate,
+    FrontRight,
+    SideBand,
+    FullNet,
+}
+
+impl ArtworkCoverage {
+    pub const ALL: [Self; 4] = [Self::Separate, Self::FrontRight, Self::SideBand, Self::FullNet];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Separate => "separate",
+            Self::FrontRight => "front-right",
+            Self::SideBand => "side-band",
+            Self::FullNet => "full-net",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "separate" => Some(Self::Separate),
+            "front-right" => Some(Self::FrontRight),
+            "side-band" => Some(Self::SideBand),
+            "full-net" => Some(Self::FullNet),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Studio {
     pub construction: Construction,
@@ -86,7 +118,7 @@ pub struct Studio {
     pub satin: bool,
     pub background: Option<[u8; 3]>,
     pub shadow: bool,
-    pub wrap: bool,
+    pub coverage: ArtworkCoverage,
     pub stock_thickness: f64,
     pub bleed: f64,
     pub safe_margin: f64,
@@ -115,7 +147,7 @@ impl Default for Studio {
             satin: false,
             background: Some([239, 236, 228]),
             shadow: true,
-            wrap: false,
+            coverage: ArtworkCoverage::default(),
             stock_thickness: 0.35,
             bleed: 3.,
             safe_margin: 5.,
@@ -185,12 +217,79 @@ impl Studio {
             (0., -90.),
         ][face];
     }
-    fn print_area(&self, id: usize) -> Vec2 {
-        let mut size = self.face_size(id);
-        if self.wrap && id == 0 {
-            size.x = (self.dimensions[0] + self.dimensions[1]) as f32;
+    pub fn net_offset(&self, face: usize) -> Vec2 {
+        let [w, d, h] = self.dimensions.map(|n| n as f32);
+        let body_y = if self.construction.has_face(4) { d } else { 0. };
+        match face {
+            3 => vec2(0., body_y),
+            0 => vec2(d, body_y),
+            1 => vec2(d + w, body_y),
+            2 => vec2(d + w + d, body_y),
+            4 => vec2(d, 0.),
+            _ => vec2(d, body_y + h),
         }
-        size
+    }
+
+    pub fn net_size(&self) -> Vec2 {
+        let [w, d, h] = self.dimensions.map(|n| n as f32);
+        let top = if self.construction.has_face(4) { d } else { 0. };
+        let bottom = if self.construction.has_face(5) { d } else { 0. };
+        vec2(2. * (w + d), top + h + bottom)
+    }
+
+    fn print_area(&self, id: usize) -> Vec2 {
+        let [w, d, h] = self.dimensions.map(|n| n as f32);
+        if id == 0 {
+            match self.coverage {
+                ArtworkCoverage::FrontRight => return vec2(w + d, h),
+                ArtworkCoverage::SideBand => return vec2(2. * (w + d), h),
+                ArtworkCoverage::FullNet => return self.net_size(),
+                ArtworkCoverage::Separate => {}
+            }
+        }
+        self.face_size(id)
+    }
+
+    fn artwork_origin(&self, face: usize) -> Vec2 {
+        let [w, d, _] = self.dimensions.map(|n| n as f32);
+        match self.coverage {
+            ArtworkCoverage::FrontRight if face == 1 => vec2(w, 0.),
+            ArtworkCoverage::SideBand if face <= 3 => match face {
+                3 => vec2(0., 0.),
+                0 => vec2(d, 0.),
+                1 => vec2(d + w, 0.),
+                _ => vec2(d + w + d, 0.),
+            },
+            ArtworkCoverage::FullNet => self.net_offset(face),
+            _ => Vec2::ZERO,
+        }
+    }
+
+    fn continuous_edges(&self, face: usize) -> [bool; 4] {
+        match self.coverage {
+            ArtworkCoverage::FrontRight if face == 0 => [false, true, false, false],
+            ArtworkCoverage::FrontRight if face == 1 => [true, false, false, false],
+            ArtworkCoverage::SideBand if face <= 3 => match face {
+                3 => [false, true, false, false],
+                0 | 1 => [true, true, false, false],
+                _ => [true, false, false, false],
+            },
+            ArtworkCoverage::FullNet => match face {
+                0 => [
+                    true,
+                    true,
+                    self.construction.has_face(4),
+                    self.construction.has_face(5),
+                ],
+                1 => [true, true, false, false],
+                2 => [true, false, false, false],
+                3 => [false, true, false, false],
+                4 => [false, false, false, true],
+                5 => [false, false, true, false],
+                _ => [false; 4],
+            },
+            _ => [false; 4],
+        }
     }
     fn fit(layer: &Layer, img: &RgbaImage, size: Vec2) -> (Vec2, f32) {
         let radians = layer.angle.to_radians();
@@ -212,19 +311,40 @@ impl Studio {
     }
     pub fn sample() -> Self {
         let mut s = Self::default();
-        for (id, bytes) in [
-            (0, include_bytes!("../assets/front.png").as_slice()),
-            (1, include_bytes!("../assets/right.png").as_slice()),
-            (4, include_bytes!("../assets/lid.png").as_slice()),
-        ] {
+        let images = [
+            (0, 2, include_bytes!("../assets/front.png").as_slice()),
+            (1, 3, include_bytes!("../assets/right.png").as_slice()),
+            (4, 5, include_bytes!("../assets/lid.png").as_slice()),
+        ];
+        for (face, opposite, bytes) in images {
             if let Ok(img) = image::load_from_memory(bytes) {
-                s.place(id, img.into_rgba8());
+                let img = img.into_rgba8();
+                s.place(face, img.clone());
+                s.place(opposite, img);
             }
         }
         s
     }
+    pub fn coverage_size(&self) -> Vec2 {
+        self.print_area(0)
+    }
+
     pub fn layer_id(&self, id: usize) -> usize {
-        if self.wrap && id == 1 { 0 } else { id }
+        match self.coverage {
+            ArtworkCoverage::FrontRight if id == 1 => 0,
+            ArtworkCoverage::SideBand if id <= 3 => 0,
+            ArtworkCoverage::FullNet => 0,
+            _ => id,
+        }
+    }
+
+    pub fn shares_face_artwork(&self, face: usize) -> bool {
+        match self.coverage {
+            ArtworkCoverage::FrontRight => face <= 1,
+            ArtworkCoverage::SideBand => face <= 3,
+            ArtworkCoverage::FullNet => face < 6,
+            ArtworkCoverage::Separate => false,
+        }
     }
     pub fn artwork_dpi(&self, face: usize) -> Option<f32> {
         let id = self.layer_id(face);
@@ -289,10 +409,7 @@ impl Studio {
         let image_size = vec2(image.width() as f32, image.height() as f32);
         let radians = layer.angle.to_radians();
         let (sin, cos) = radians.sin_cos();
-        let mut center = print_size * 0.5 + Vec2::from(layer.offset);
-        if self.wrap && face == 1 {
-            center.x -= self.dimensions[0] as f32;
-        }
+        let center = print_size * 0.5 + Vec2::from(layer.offset) - self.artwork_origin(face);
         let rotate = |q: Vec2| vec2(cos * q.x - sin * q.y, sin * q.x + cos * q.y);
         let half = image_size * fit * 0.5;
         let polygon = [
@@ -320,19 +437,14 @@ impl Studio {
         let (rotated, fit) = Self::fit(layer, image, print_size);
         let dpi = (fit > 0.).then_some(25.4 / fit)?;
         let printed = rotated * fit;
-        let center = print_size * 0.5 + Vec2::from(layer.offset);
-        let mut min = center - printed * 0.5;
-        let mut max = center + printed * 0.5;
-        if self.wrap && face == 1 {
-            let shift = self.dimensions[0] as f32;
-            min.x -= shift;
-            max.x -= shift;
-        }
+        let center = print_size * 0.5 + Vec2::from(layer.offset) - self.artwork_origin(face);
+        let min = center - printed * 0.5;
+        let max = center + printed * 0.5;
         let insets = [min.x, face_size.x - max.x, min.y, face_size.y - max.y];
         let mut flagged =
             insets.map(|n| n > -(self.bleed as f32) + 0.001 && n <= self.safe_margin as f32);
-        if self.wrap && face <= 1 {
-            flagged[1 - face] = false;
+        for (index, continuous) in self.continuous_edges(face).into_iter().enumerate() {
+            flagged[index] &= !continuous;
         }
         let edge_issues = flagged.iter().filter(|&&b| b).count();
         Some(ArtworkPrintCheck {
@@ -364,10 +476,7 @@ impl Studio {
             return substrate;
         };
         let size = self.print_area(id);
-        let mut p = vec2(u, v) * self.face_size(face);
-        if self.wrap && face == 1 {
-            p.x += self.dimensions[0] as f32;
-        }
+        let p = vec2(u, v) * self.face_size(face) + self.artwork_origin(face);
         let image_size = vec2(img.width() as f32, img.height() as f32);
         let (_, fit) = Self::fit(layer, img, size);
         let q = (p - size * 0.5 - Vec2::from(layer.offset)) / fit;

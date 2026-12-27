@@ -1,5 +1,5 @@
 use image::{Rgba, RgbaImage, imageops};
-use mockupcraft::{Studio, TEMPLATES, apply_template, preview_image};
+use mockupcraft::{ArtworkCoverage, Studio, TEMPLATES, apply_template, preview_image};
 
 #[test]
 fn template_catalog_is_traceable_and_commercially_usable() {
@@ -15,18 +15,17 @@ fn template_catalog_is_traceable_and_commercially_usable() {
 #[test]
 fn applying_full_template_coordinates_faces_without_wrap() {
     let mut scene = Studio {
-        wrap: true,
+        coverage: ArtworkCoverage::FrontRight,
         ..Default::default()
     };
     let name = apply_template(&mut scene, 0, 0, true, "Aster", "Roast").unwrap();
     assert_eq!(name, "Roast Ember");
-    assert!(!scene.wrap);
-    for face in [0, 1, 2, 3, 4] {
+    assert_eq!(scene.coverage, ArtworkCoverage::Separate);
+    for face in 0..6 {
         assert!(scene.layers[face].image.is_some());
         assert_eq!(scene.layers[face].scale, 1.);
         assert_eq!(scene.layers[face].offset, [0., 0.]);
     }
-    assert!(scene.layers[5].image.is_none());
     assert!(scene.artwork_dpi(0).unwrap() >= 240.);
 }
 
@@ -43,12 +42,24 @@ fn applying_template_to_active_face_only_leaves_other_faces_untouched() {
 #[test]
 fn applying_template_to_wrapped_right_face_disables_wrap_so_result_is_visible() {
     let mut scene = Studio {
-        wrap: true,
+        coverage: ArtworkCoverage::FrontRight,
         ..Default::default()
     };
     apply_template(&mut scene, 0, 1, false, "Aster", "Roast").unwrap();
-    assert!(!scene.wrap);
+    assert_eq!(scene.coverage, ArtworkCoverage::Separate);
     assert!(scene.layers[1].image.is_some());
+}
+
+
+#[test]
+fn applying_template_to_a_shared_face_returns_to_separate_face_artwork() {
+    let mut scene = Studio {
+        coverage: ArtworkCoverage::FullNet,
+        ..Default::default()
+    };
+    apply_template(&mut scene, 0, 5, false, "Aster", "Roast").unwrap();
+    assert_eq!(scene.coverage, ArtworkCoverage::Separate);
+    assert!(scene.layers[5].image.is_some());
 }
 
 #[test]
