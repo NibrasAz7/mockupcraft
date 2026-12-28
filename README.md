@@ -39,7 +39,7 @@ The current Windows download supports straight-tuck-end cartons, open-top carton
 5. Use **Centre and fill bleed** for a full-bleed image. It may crop the image. The flat view marks risky edges red and the safe area teal. **Edge distances** reports signed millimetres; negative values extend past trim. These checks measure the image rectangle, not transparent pixels or individual logos.
 6. Use **Import diecut PDF/SVG/DXF** to overlay an existing cutting layout as a scalable visual reference. For common glue-left reverse-tuck layouts, choose **Apply artwork sheet…** to detect a flattened artwork sheet and warp its four body panels onto the physical panel sizes. See the guided workflow tutorial before relying on it.
 7. Under **Printer profile**, save or load a named JSON file containing board, finish, thickness, margins, flap settings and a signed crease correction in millimetres per body panel. A +0.25 mm correction adds 1 mm across four panels without changing the product mockup. Use only values approved by your printer.
-8. **Export artwork SVG** saves the template source with live text and a vector badge over a raster background, before placement and lighting. Install Montserrat and Noto Sans Arabic for editing. **Print file** exports separate tooling geometry, not a combined artwork proof.
+8. Use **Export review pack…** to freeze the active variant, preflight it, and save a verified client or printer ZIP. **Export artwork SVG** saves the template source with live text and a vector badge over a raster background, before placement and lighting. Install Montserrat and Noto Sans Arabic for editing. The standalone **Print file** command still exports separate native tooling geometry.
 
 > [!IMPORTANT]
 > Main reads v1-v3 projects and writes v3 projects. Earlier builds cannot open v3. Built-in templates now save their settings and regenerate on open; imported PNG/JPEG artwork remains embedded. Older flattened artwork stays flat.
@@ -53,7 +53,7 @@ The current Windows download supports straight-tuck-end cartons, open-top carton
 | Template studio | Eight curated offline packaging templates, carton size presets, brand/product text, selected-face or coordinated-carton application |
 | Materials | SBS whiteboard, natural kraft, recycled greyboard, premium black board and microflute kraft presets with visual and production defaults |
 | Production | Three native constructions, reverse-tuck starter library, guided reverse-tuck artwork baking, folding snapshot strips, thickness conversion, bleed, safe margins, flap clearance, corner radius, glue-flap controls, and PDF/SVG/DXF diecut reference import |
-| Export | High-resolution PNG, SVG, DXF, tiled actual-size PDF and blank carton STL |
+| Export | Verified client/printer review ZIPs, high-resolution PNG, SVG, DXF, tiled actual-size PDF and blank carton STL |
 | Projects | Versioned `.mcproj` files, named variants, undo, autosave recovery, saved camera views |
 | Interface | English and Arabic interface labels with mirrored RTL panel layout |
 
@@ -106,7 +106,7 @@ The current test suite covers carton rendering, project persistence, malformed p
 
 ## Production output
 
-MockupCraft separates production geometry into cut, crease/fold, glue, bleed, safe-margin and dimension layers where the format supports them. PDF export is tiled at actual size and includes a scale-check ruler.
+MockupCraft separates production geometry into cut, crease/fold, glue, bleed, safe-margin and dimension layers where the format supports them. PDF export is tiled at actual size and includes a scale-check ruler. The review pack adds a flat 1:1 artwork proof, folding and face previews, English or Arabic production/preflight reports for printer review, a manifest and SHA-256 checksums. It never overwrites an existing ZIP and excludes unconfirmed native tooling rather than guessing its provenance.
 
 A representative straight-tuck-end SVG is available at [`docs/carton-dieline.svg`](docs/carton-dieline.svg).
 
@@ -119,6 +119,7 @@ A representative straight-tuck-end SVG is available at [`docs/carton-dieline.svg
 - Applied template copy and badges remain editable, but photos and decorative backgrounds are flattened. SVG text metrics depend on the receiving editor and installed fonts.
 - The Arabic/RTL interface is operational, but detailed text editing and mixed Arabic/English typography need further review.
 - Material ink behaviour is a visual approximation, not ICC/CMYK colour-managed proofing.
+- Review-pack preflight uses rectangular artwork bounds; it does not inspect transparent pixels, font outlines, barcode readability, separations, ink coverage or text safety.
 - Specialty print processes such as white ink, foil, spot UV, embossing and debossing are not modelled.
 - Imported diecuts are primarily visual reference overlays. The guided reverse-tuck baker handles only the common four-body-panel layout, approximates the two main tuck closures as lid/base artwork, ignores small dust flaps, and does not reconstruct arbitrary diecuts. PDF import reads the first page and simple vector paths; DXF support is limited to text files with standard entities; AI support requires PDF compatibility.
 - Perforations, windows, mailers, trays, bottles, cans and pouches are not implemented yet.
@@ -129,7 +130,7 @@ A representative straight-tuck-end SVG is available at [`docs/carton-dieline.svg
 - [Research notes and reuse decisions](RESEARCH.md)
 - [English designer feature checklist](DESIGNER-EN.md)
 - [Arabic designer feature checklist](DESIGNER-AR.md)
-- [Guided reverse-tuck tutorials](docs/tutorials/README.md) (English and Arabic)
+- [Guided reverse-tuck and review-pack tutorials](docs/tutorials/README.md) (English and Arabic)
 - [Diecut library and licensing guide](docs/diecut-library/README.md)
 - [Bundled template attribution](assets/templates/ATTRIBUTION.md)
 - [Third-party notices](NOTICE)

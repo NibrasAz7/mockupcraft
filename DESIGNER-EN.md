@@ -36,6 +36,7 @@ Mark each feature **Essential**, **Useful** or **Can wait**, and add any notes. 
 | 14 | ◐ | Inspect red risk edges, the teal safe area and signed distances in millimetres. Centre an image to fill bleed. Checks use image bounds, not individual logos or transparency. | |
 | 15 | ✅ | Print a tiled actual-size PDF with a scale ruler for all three constructions. | |
 | 16 | ✅ | Save an editable SVG or a DXF for a cutting shop, with cuts separate from folds. **Available as a continuous closed cut contour with millimetre units, CREASE and DIMENSIONS layers.** | |
+| 24 | ◐ | Freeze the active variant, review exact output files and warnings, then save a verified client or printer ZIP with proof images, a 1:1 artwork proof, English or Arabic reports, checksums and confirmed native tooling when eligible. **The pack is review-only: transparency, barcode readability, separations, ink coverage and text safety are not certified.** | |
 
 ## Later: what should come next?
 
