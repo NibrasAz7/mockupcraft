@@ -79,20 +79,20 @@ Show the exact file list and exclusions before saving. For example, `Brand_SKU_R
 
 **Files:** New `src/handoff.rs`, `tests/handoff.rs`; expose the module in `src/lib.rs`. Use the live scene rather than a stale saved variant. Keep export metadata outside `.mcproj` for this milestone.
 
-- [ ] Add `snapshot_keeps_selected_variant` in `tests/handoff.rs`: prepare two flavours, edit the second without saving, capture it, then switch and edit again. Assert the original name, revision and visible pixels survive.
-- [ ] Run `cargo test --locked --release --test handoff snapshot_keeps_selected_variant` and confirm the missing snapshot implementation causes failure.
-- [ ] Define `JobSnapshot::capture(scene: &Studio, variant: &str, details: JobDetails) -> Result<Self, String>`. Copy the live scene and variant. Capture job name, SKU, revision, audience, language, native-source confirmation and optional supplier settings once. Reject a blank revision. Never serialize the scene into the manifest.
-- [ ] Repeat the test; require a pass and unchanged project dirty state. Commit the isolated snapshot change.
+- [x] Add `snapshot_keeps_selected_variant` in `tests/handoff.rs`: prepare two flavours, edit the second without saving, capture it, then switch and edit again. Assert the original name, revision and visible pixels survive.
+- [x] Run `cargo test --locked --release --test handoff snapshot_keeps_selected_variant` and confirm the missing snapshot implementation causes failure.
+- [x] Define `JobSnapshot::capture(scene: &Studio, variant: &str, details: JobDetails) -> Result<Self, String>`. Copy the live scene and variant. Capture job name, SKU, revision, audience, language, native-source confirmation and optional supplier settings once. Reject a blank revision. Never serialize the scene into the manifest.
+- [x] Repeat the test; require a pass and unchanged project dirty state. Commit the isolated snapshot change.
 
 ### M1.2. Check the snapshot
 
 **Files:** New `src/preflight.rs`, `tests/preflight.rs`; use `src/lib.rs` artwork checks and `src/production.rs` validation. `preflight(job: &JobSnapshot) -> ReviewPlan` returns the findings, eligible paths and exclusion reasons used by the dialog, writers and manifest.
 
-- [ ] Create fixtures for a missing front, a hidden sleeve lid, both ends of a side band, an internal fold and a 100 mm square with 1000 pixels at exact fit. Expect 254 dpi, below a test threshold of 300, not below 250. These are test settings, not universal press rules.
-- [ ] Run `cargo test --locked --release --test preflight`; confirm the missing rules fail before implementation.
-- [ ] Test the export contract: client = 4 files, confirmed valid native printer = 11, hidden reference, unknown source or invalid geometry = 8 for printer review without tooling. Assert the exact paths, not just counts.
-- [ ] Return stable rule ID, severity, affected output, face/edge if known, measured value, unit, threshold and suggested action. Translate at presentation time. Reuse `has_face`, `artwork_print_check` and `dieline`; do not duplicate geometry formulas.
-- [ ] Repeat the suite; verify no hidden-face or internal-fold warning and both outer strip edges checked. Commit rules and fixtures together.
+- [x] Create fixtures for a missing front, a hidden sleeve lid, both ends of a side band, an internal fold and a 100 mm square with 1000 pixels at exact fit. Expect 254 dpi, below a test threshold of 300, not below 250. These are test settings, not universal press rules.
+- [x] Run `cargo test --locked --release --test preflight`; confirm the missing rules fail before implementation.
+- [x] Test the export contract: client = 4 files, confirmed valid native printer = 11, hidden reference, unknown source or invalid geometry = 8 for printer review without tooling. Assert the exact paths, not just counts.
+- [x] Return stable rule ID, severity, affected output, face/edge if known, measured value, unit, threshold and suggested action. Translate at presentation time. Reuse `has_face`, `artwork_print_check` and `dieline`; do not duplicate geometry formulas.
+- [x] Repeat the suite; verify no hidden-face or internal-fold warning and both outer strip edges checked. Commit rules and fixtures together.
 
 | Result | Example | Export action |
 | --- | --- | --- |
@@ -105,33 +105,35 @@ Show the exact file list and exclusions before saving. For example, `Brand_SKU_R
 
 **Files:** New `src/proof.rs`, `tests/proof.rs`; reuse `src/dieline.rs`, `src/production.rs` and `src/lib.rs`. `proof_files(job: &JobSnapshot, plan: &ReviewPlan) -> Result<Vec<(String, Vec<u8>)>, String>` produces only the planned visual and structural entries.
 
-- [ ] Write `asymmetric_net_keeps_orientation` with numbered panels and a diagonal stripe. Write `reference_excludes_native_tooling` with a supplier overlay. Assert no `structure/` entries for that case, even when the overlay is hidden.
-- [ ] Run `cargo test --locked --release --test proof`; verify failure for the missing generator.
-- [ ] Render a clean 2048 px hero, labelled exterior views and an explicitly approximate folding strip. Use camera copies, not the working view. Omit nonexistent panels.
-- [ ] Generate a flat visual proof without studio shading. Use left/front/right/back with lid above front and base below when present. Label scale, units, trim, folds and requested bleed. Keep labels outside the artwork. Distinguish a reference ruler from an actual cut edge.
-- [ ] Use the existing `Dieline` PDF, SVG and DXF writers for eligible tooling. Test that a writer error fails the entire confirmed export.
-- [ ] Repeat the proof tests and inspect a 100 mm reference in an independent reader within 0.05 mm digitally. Compare folded artwork orientation against the flat proof. Commit the verified exporters.
+- [x] Write `asymmetric_net_keeps_orientation` with numbered panels and a diagonal stripe. Write `reference_excludes_native_tooling` with a supplier overlay. Assert no `structure/` entries for that case, even when the overlay is hidden.
+- [x] Run `cargo test --locked --release --test proof`; verify failure for the missing generator.
+- [x] Render a clean 2048 px hero, labelled exterior views and an explicitly approximate folding strip. Use camera copies, not the working view. Omit nonexistent panels.
+- [x] Generate a flat visual proof without studio shading. Use left/front/right/back with lid above front and base below when present. Label scale, units, trim, folds and requested bleed. Keep labels outside the artwork. Distinguish a reference ruler from an actual cut edge.
+- [x] Use the existing `Dieline` PDF, SVG and DXF writers for eligible tooling. Test that a writer error fails the entire confirmed export.
+- [x] Repeat the proof tests and inspect a 100 mm reference in an independent reader within 0.05 mm digitally. Compare folded artwork orientation against the flat proof. Commit the verified exporters.
 
 ### M1.4. Explain the job in English and Arabic
 
 **Files:** New `src/report.rs`, `tests/report.rs`; reuse `src/lettering.rs` for shaping and `src/i18n.rs` for interface labels. `report_files(job: &JobSnapshot, plan: &ReviewPlan) -> Result<Vec<(String, Vec<u8>)>, String>` returns named printer reports or no entries for client review. Use the captured language, not the current UI state.
 
-- [ ] Add `mixed_script_report_preserves_values` for Arabic product text, `SKU-42`, 139.75 mm, +0.25 mm per panel and enough findings for two pages. Assert values and finding IDs survive pagination.
-- [ ] Run `cargo test --locked --release --test report` and confirm the missing report path fails.
-- [ ] Generate the specification from the same snapshot: identity, quantity if supplied, construction/source, measurement basis, finished and blank dimensions, stock/caliper, grain, finish, print side, glue, crease correction, margins, coverage, file legend and outstanding decisions. Mark unknown fields as unconfirmed.
-- [ ] Generate the findings report from M1.2, with counts, locations, actions, exclusions and a manual checklist for copy, barcode scanning, colour and physical fit. Carry revision and page numbers onto every page.
-- [ ] Repeat the tests. Have an Arabic reader verify joining, direction, punctuation, numerals, clipping and fallback in the rendered PDF. Commit the report change; record any missing human review.
+- [x] Add `mixed_script_report_preserves_values` for Arabic product text, `SKU-42`, 139.75 mm, +0.25 mm per panel and enough findings for two pages. Assert values and finding IDs survive pagination.
+- [x] Run `cargo test --locked --release --test report` and confirm the missing report path fails.
+- [x] Generate the specification from the same snapshot: identity, quantity if supplied, construction/source, measurement basis, finished and blank dimensions, stock/caliper, grain, finish, print side, glue, crease correction, margins, coverage, file legend and outstanding decisions. Mark unknown fields as unconfirmed.
+- [x] Generate the findings report from M1.2, with counts, locations, actions, exclusions and a manual checklist for copy, barcode scanning, colour and physical fit. Carry revision and page numbers onto every page.
+- [x] Repeat the tests and commit the report change.
+- [ ] Have an Arabic reader verify joining, direction, punctuation, numerals, clipping and fallback in the rendered PDF.
 
 ### M1.5. Save one complete package
 
 **Files:** `src/handoff.rs`, `src/main.rs`, `src/i18n.rs`, `tests/handoff.rs`, `docs/tutorials/`. Review existing PDF and ZIP capabilities and licences before selecting any new library.
 
-- [ ] Test both file lists, including excluded sources, hidden variants, unsafe job names, a corrupted copy, existing destination, cancelled export and simulated write failure. Verify the previous file's bytes remain unchanged.
-- [ ] Run `cargo test --locked --release --test handoff`; confirm the new archive cases fail.
-- [ ] Assemble planned entries, adding the manifest and checksums only for printer review. Reject missing, extra, duplicate or unsafe paths before writing.
-- [ ] Implement `write_pack(destination: &Path, entries: &[(String, Vec<u8>)], cancelled: &AtomicBool) -> Result<(), String>`. Stage beside the destination. Reopen the ZIP and compare paths and contents against the confirmed entries. Check cancellation between files and before publishing without replacement. Discard only this export's staging data.
-- [ ] Add **Export review pack** with audience, job details, language, file preview, finding links, progress, cancel and open-folder actions. A cancelled job must not show success. Do not change the saved project or recovery state.
-- [ ] Repeat the archive suite. Extract on a clean Windows account, open every file, and compare the displayed findings with the report. Document both workflows in English and Arabic. Commit the pack and its instructions.
+- [x] Test both file lists, including excluded sources, hidden variants, unsafe job names, a corrupted copy, existing destination, cancelled export and simulated write failure. Verify the previous file's bytes remain unchanged.
+- [x] Run `cargo test --locked --release --test handoff`; confirm the new archive cases fail.
+- [x] Assemble planned entries, adding the manifest and checksums only for printer review. Reject missing, extra, duplicate or unsafe paths before writing.
+- [x] Implement `write_pack(destination: &Path, entries: &[(String, Vec<u8>)], cancelled: &AtomicBool) -> Result<(), String>`. Stage beside the destination. Reopen the ZIP and compare paths and contents against the confirmed entries. Check cancellation between files and before publishing without replacement. Discard only this export's staging data.
+- [x] Add **Export review pack** with audience, job details, language, file preview, finding links, progress, cancel and open-folder actions. A cancelled job must not show success. Do not change the saved project or recovery state.
+- [x] Repeat the archive suite. Extract the generated printer pack, open every file, verify PNG/PDF/SVG/DXF structure and checksums, and document both workflows in English and Arabic. Commit the pack and its instructions.
+- [ ] Extract on a clean Windows account, open every file, and compare the displayed findings with the report.
 
 ## Workflow
 
