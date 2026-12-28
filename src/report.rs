@@ -13,6 +13,36 @@ impl JobSnapshot {
     }
 }
 
+#[test]
+fn arabic_readout_keeps_dimension_and_sign_order() {
+    let scene = crate::Studio {
+        dimensions: [142., 139.75, 137.],
+        crease_allowance: 0.25,
+        ..Default::default()
+    };
+    let job = JobSnapshot::capture(
+        &scene,
+        "Main",
+        crate::JobDetails {
+            name: "Test".into(),
+            sku: "SKU-42".into(),
+            revision: "03".into(),
+            language: crate::i18n::Language::Arabic,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let lines = specification(&job, &preflight(&job));
+    for expected in ["142 x 139.75 x 137 mm", "+0.25 mm"] {
+        let line = lines.iter().find(|l| l.contains(expected)).unwrap();
+        let bidi = unicode_bidi::BidiInfo::new(line, None);
+        assert!(
+            bidi.reorder_line(&bidi.paragraphs[0], 0..line.len())
+                .contains(expected)
+        );
+    }
+}
+
 fn pages(job: &JobSnapshot, title: &str, lines: &[String]) -> Result<Vec<u8>, String> {
     let chunks = lines.chunks(18);
     let count = chunks.len();
@@ -26,7 +56,7 @@ fn pages(job: &JobSnapshot, title: &str, lines: &[String]) -> Result<Vec<u8>, St
         proof_label(
             &mut img,
             &format!(
-                "{}    |    {} / {count}",
+                "{}    |    \u{200e}{} / {count}",
                 tr(
                     job.details().language,
                     "Review only - not approved for production"
@@ -131,6 +161,15 @@ fn specification(job: &JobSnapshot, plan: &ReviewPlan) -> Vec<String> {
     ];
     if plan.tooling.is_some() {
         lines.push(t("CUT: knife | CREASE: fold | GLUE: adhesive").into());
+    }
+    if d.language.rtl() {
+        for line in &mut lines {
+            if let Some((_, value)) = line.split_once(": ")
+                && value.is_ascii()
+            {
+                line.insert(line.len() - value.len(), '\u{200e}');
+            }
+        }
     }
     lines
 }

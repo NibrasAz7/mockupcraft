@@ -78,6 +78,13 @@ fn checks_only_visible_panels_and_real_trim() {
     );
     assert!(low.iter().all(|f| f.face.is_none_or(|n| n < 4)));
     assert!(!issues(&s, 250).iter().any(|f| f.rule == "dpi"));
+    s.layers[0].scale = 0.5;
+    assert!(
+        issues(&s, 250)
+            .iter()
+            .any(|f| f.rule == "gap" && f.measured == Some(25.))
+    );
+    s.layers[0].scale = 1.;
     s.coverage = ArtworkCoverage::SideBand;
     s.place(0, RgbaImage::from_pixel(320, 100, Rgba([1, 2, 3, 255])));
     let edges: Vec<_> = issues(&s, 250)

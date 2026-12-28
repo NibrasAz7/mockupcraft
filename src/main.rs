@@ -11,6 +11,7 @@ use mockupcraft::{
     TEMPLATES, solid_cuboid_stl,
 };
 use mockupcraft::i18n::{Language, face_name, tr};
+mod review_dialog;
 use rfd::{FileDialog, MessageButtons, MessageDialog, MessageDialogResult, MessageLevel};
 use std::{
     collections::HashMap,
@@ -138,6 +139,7 @@ struct App {
     update_rx: Option<mpsc::Receiver<UpdateMessage>>,
     update_state: UpdateState,
     update_open: bool,
+    review: Option<review_dialog::ReviewDialog>,
 }
 
 fn section(ui: &mut Ui, language: Language, label: &str) {
@@ -540,6 +542,7 @@ impl App {
             update_rx: None,
             update_state: UpdateState::Idle,
             update_open: false,
+            review: None,
         }
     }
     fn set_language(&mut self, language: Language) {
@@ -1843,6 +1846,9 @@ impl App {
         {
             self.export_fold_strip();
         }
+        if ui.button(tr(lang, "Export review pack...")).clicked() {
+            self.review = Some(review_dialog::ReviewDialog::new(lang));
+        }
         ui.separator();
         section(ui, lang, tr(lang, "PAPER & LIGHT"));
         localized_horizontal(ui, lang, |ui| {
@@ -2396,7 +2402,13 @@ impl eframe::App for App {
         if self.update_rx.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
-        if ui.input(|i| i.viewport().close_requested()) && self.dirty {
+        if ui.input(|i| i.viewport().close_requested())
+            && let Some(review) = self.review.as_mut().filter(|r| r.busy())
+        {
+            review.cancel();
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        } else if ui.input(|i| i.viewport().close_requested()) && self.dirty {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if self.confirm_discard("closing MockupCraft") {
@@ -2472,7 +2484,18 @@ impl eframe::App for App {
         self.canvas(&mut center_ui, &before);
         self.template_window(ui.ctx());
         self.update_window(ui.ctx());
-        if ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Z)) {
+        let reviewing = self.review.is_some();
+        if let Some(review) = &mut self.review {
+            let (close, face) = review.show(ui.ctx(), &self.scene, &self.variant_name);
+            if close {
+                self.review = None;
+            }
+            if let Some(face) = face {
+                self.active = face;
+                self.scene.reveal(face);
+            }
+        }
+        if !reviewing && ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Z)) {
             self.undo();
         }
         if before != self.scene && !self.undo_in_frame {

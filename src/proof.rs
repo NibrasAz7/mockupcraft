@@ -124,7 +124,7 @@ fn flat(job: &JobSnapshot) -> Result<Vec<u8>, String> {
     let width = (size.x + margin * 2.).max(210.);
     let height = size.y + 100.;
     // Bound raster memory without changing the physical PDF scale.
-    let k = (3600. / width.max(height)).min(6.);
+    let k = ((3600. / width.max(height)).min(6.) * 100.).floor() / 100.;
     if !(k > 0. && width <= 5000. && height <= 5000.) {
         return Err("Proof exceeds the PDF page limit.".into());
     }
@@ -143,6 +143,7 @@ fn flat(job: &JobSnapshot) -> Result<Vec<u8>, String> {
         5. * k,
         label_width,
     );
+    // Panel adjacency, not shared artwork, determines which edges are folds.
     for id in 0..6 {
         if !scene.construction.has_face(id) {
             continue;
@@ -166,7 +167,6 @@ fn flat(job: &JobSnapshot) -> Result<Vec<u8>, String> {
             }
         }
     }
-    // Panel adjacency, not shared artwork, determines which edges are folds.
     for id in 0..6 {
         if !scene.construction.has_face(id) {
             continue;

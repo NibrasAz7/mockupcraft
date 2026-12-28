@@ -21,7 +21,15 @@ pub struct Finding {
 
 impl Finding {
     pub fn label(&self, lang: Language) -> String {
-        let mut parts = vec![self.rule.to_owned()];
+        let rule = match self.rule {
+            "dpi" => "Low image resolution",
+            "gap" => "Uncovered margin",
+            "bleed" => "Bleed",
+            "empty" => "Empty face",
+            "outside" => "Outside face",
+            _ => "Structure",
+        };
+        let mut parts = vec![tr(lang, rule).to_owned()];
         if let Some(face) = self.face {
             parts.push(face_name(lang, face).into());
         }
@@ -36,7 +44,8 @@ impl Finding {
         }
         if let (Some(value), Some(target)) = (self.measured, self.threshold) {
             let unit = if self.rule == "dpi" { "dpi" } else { "mm" };
-            parts.push(format!("{value:.2} / {target:.2} {unit}"));
+            let mark = if lang.rtl() { "\u{200e}" } else { "" };
+            parts.push(format!("{mark}{value:.2} / {target:.2} {unit}"));
         }
         parts.push(tr(lang, &self.message).into());
         parts.join(" | ")
@@ -126,11 +135,19 @@ pub fn preflight(job: &JobSnapshot) -> ReviewPlan {
             );
         }
         for (edge, flag) in check.flagged.into_iter().enumerate() {
-            if flag {
+            if check.insets[edge] > 0.001 {
+                add(
+                    "gap",
+                    Some(edge),
+                    Some(check.insets[edge]),
+                    Some(0.),
+                    "Uncovered margin. Check placement.",
+                );
+            } else if flag {
                 add(
                     "bleed",
                     Some(edge),
-                    Some(-check.insets[edge]),
+                    Some((-check.insets[edge]).max(0.)),
                     Some(s.bleed as f32),
                     "Check bleed at trim.",
                 );

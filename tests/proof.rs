@@ -68,3 +68,62 @@ fn asymmetric_net_keeps_orientation_and_excludes_supplier_tooling() {
         assert_eq!(&pixels[i..i + 2], &[(x / 2) as u8, (y / 2) as u8]);
     }
 }
+
+#[test]
+fn calibration_bar_measures_100mm() {
+    let scene = Studio {
+        dimensions: [142., 139.75, 137.],
+        ..Studio::sample()
+    };
+    let job = JobSnapshot::capture(
+        &scene,
+        "Main",
+        JobDetails {
+            name: "Test".into(),
+            sku: "42".into(),
+            revision: "03".into(),
+            audience: Audience::Client,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let files = job.proof_files().unwrap();
+    let pdf = &files
+        .iter()
+        .find(|(path, _)| path == "proof/artwork-proof.pdf")
+        .unwrap()
+        .1;
+    let doc = lopdf::Document::load_mem(pdf).unwrap();
+    let pages = doc.get_pages();
+    let (_, page_id) = pages.iter().next().unwrap();
+    let page = doc.get_object(*page_id).unwrap().as_dict().unwrap();
+    let media = page.get(b"MediaBox").unwrap().as_array().unwrap();
+    let page_mm = media[2].as_float().unwrap() as f64 * 25.4 / 72.;
+    let img = doc
+        .objects
+        .values()
+        .filter_map(|o| o.as_stream().ok())
+        .find(|s| s.dict.has(b"Width"))
+        .unwrap();
+    let width = img.dict.get(b"Width").unwrap().as_i64().unwrap() as usize;
+    let height = img.dict.get(b"Height").unwrap().as_i64().unwrap() as usize;
+    let pixels = img.get_plain_content().unwrap();
+    let mut longest = 0usize;
+    for y in height * 8 / 10..height {
+        let row = &pixels[y * width * 3..(y + 1) * width * 3];
+        let mut run = 0usize;
+        for x in 0..width {
+            if row[x * 3..x * 3 + 3].iter().all(|v| *v < 10) {
+                run += 1;
+                longest = longest.max(run);
+            } else {
+                run = 0;
+            }
+        }
+    }
+    let measured = longest as f64 * page_mm / width as f64;
+    assert!(
+        (measured - 100.).abs() <= 0.05,
+        "measured {measured} mm from {longest} px"
+    );
+}
