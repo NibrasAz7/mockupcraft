@@ -140,6 +140,18 @@ struct App {
     update_state: UpdateState,
     update_open: bool,
     review: Option<review_dialog::ReviewDialog>,
+    link_dimensions: bool,
+}
+
+fn proportional_dimensions(original: [f64; 3], source: usize, value: f64) -> [f64; 3] {
+    let base = original[source];
+    if base <= f64::EPSILON {
+        return original;
+    }
+    let ratio = value / base;
+    let mut scaled = original.map(|dimension| (dimension * ratio).clamp(5., 2000.));
+    scaled[source] = value;
+    scaled
 }
 
 fn section(ui: &mut Ui, language: Language, label: &str) {
@@ -543,6 +555,7 @@ impl App {
             update_state: UpdateState::Idle,
             update_open: false,
             review: None,
+            link_dimensions: false,
         }
     }
     fn set_language(&mut self, language: Language) {
@@ -1234,6 +1247,8 @@ impl App {
             self.active = 0;
         }
         section(ui, lang, tr(lang, "CARTON   /   OUTSIDE SIZE"));
+        let original_dimensions = self.scene.dimensions;
+        let mut proportional = None;
         localized_horizontal(ui, lang, |ui| {
             let (r, _) = ui.allocate_exact_size(vec2(83., 108.), Sense::hover());
             let p = ui.painter();
@@ -1261,21 +1276,46 @@ impl App {
                 );
             }
             ui.vertical(|ui| {
-                for (label, value) in [tr(lang, "Width"), tr(lang, "Depth"), tr(lang, "Height")]
+                for (axis, label) in [tr(lang, "Width"), tr(lang, "Depth"), tr(lang, "Height")]
                     .into_iter()
-                    .zip(&mut self.scene.dimensions)
+                    .enumerate()
                 {
                     localized_horizontal(ui, lang, |ui| {
                         ui.add_sized([43., 24.], egui::Label::new(label));
-                        ui.add(
-                            DragValue::new(value)
+                        let response = ui.add(
+                            DragValue::new(&mut self.scene.dimensions[axis])
                                 .range(5.0..=2000.)
                                 .speed(0.5)
                                 .suffix(" mm"),
                         );
+                        if response.changed() {
+                            proportional = Some((axis, self.scene.dimensions[axis]));
+                        }
                     });
                 }
             });
+        });
+        if self.link_dimensions
+            && let Some((axis, value)) = proportional
+        {
+            self.scene.dimensions = proportional_dimensions(original_dimensions, axis, value);
+        }
+        ui.checkbox(&mut self.link_dimensions, tr(lang, "Lock proportions"))
+            .on_hover_text(tr(
+                lang,
+                "Changing one carton dimension scales the other two from their current ratio.",
+            ));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(tr(lang, "Carton size presets")).size(11.).color(MUTED));
+            for preset in CARTON_PRESETS {
+                let tooltip = format!(
+                    "{} × {} × {} mm",
+                    preset.dimensions[0], preset.dimensions[1], preset.dimensions[2]
+                );
+                if ui.small_button(tr(lang, preset.name)).on_hover_text(tooltip).clicked() {
+                    self.scene.dimensions = preset.dimensions;
+                }
+            }
         });
         ui.separator();
         section(ui, lang, tr(lang, "ARTWORK   /   FLAT VIEW"));
@@ -2546,6 +2586,12 @@ impl eframe::App for App {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+
+    #[test]
+    fn proportional_dimensions_scale_from_the_edited_axis() {
+        assert_eq!(proportional_dimensions([100., 60., 160.], 0, 150.), [150., 90., 240.]);
+        assert_eq!(proportional_dimensions([100., 60., 160.], 1, 30.), [50., 30., 80.]);
+    }
 
     #[test]
     fn unsafe_update_installer_names_are_rejected() {

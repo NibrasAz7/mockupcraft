@@ -108,6 +108,8 @@ pub fn tr(language: Language, key: &str) -> &str {
         "Width" => "العرض",
         "Depth" => "العمق",
         "Height" => "الارتفاع",
+        "Lock proportions" => "ربط النسب",
+        "Changing one carton dimension scales the other two from their current ratio." => "تغيير أي بُعد يُكبّر البعدين الآخرين مع الحفاظ على النسبة الحالية.",
         "ARTWORK   /   FLAT VIEW" => "التصميم   /   العرض المسطح",
         "Front" => "أمامي",
         "Right face" => "أيمن",
