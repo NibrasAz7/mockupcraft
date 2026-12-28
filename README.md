@@ -3,6 +3,7 @@
   <img src="docs/icon.svg" width="92" alt="MockupCraft icon">
   <h1>MockupCraft</h1>
   <p><strong>Offline carton mockups and production-oriented dielines for packaging designers.</strong></p>
+  <p><em>Created with LOVE and AI — dedicated to my creative wife, the inspiration behind this project.</em></p>
   <p>
     <a href="https://github.com/NibrasAz7/mockupcraft/releases"><img src="https://img.shields.io/github/v/release/NibrasAz7/mockupcraft?style=flat-square" alt="Latest release"></a>
     <a href="https://github.com/NibrasAz7/mockupcraft/actions/workflows/ci.yml"><img src="https://github.com/NibrasAz7/mockupcraft/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
@@ -15,6 +16,7 @@
 
 <p align="center">
   <a href="#about">About</a> •
+  <a href="#workflow-load-inspect-export">Workflow</a> •
   <a href="#features">Features</a> •
   <a href="#download">Download</a> •
   <a href="#build-from-source">Build</a> •
@@ -28,18 +30,32 @@
 
 MockupCraft is a local Rust desktop application for creating carton mockups, adapting packaging templates, previewing board materials, and generating starter production geometry. It is designed for graphic designers who need client-ready carton images without uploading artwork or depending on a web service.
 
+Its philosophy is deliberately simple: **load or shape a carton, inspect it from every side, then export the right proof, mockup, or handoff package**. It is not a general-purpose illustration program, a web service, or a substitute for printer approval.
+
 The current Windows download supports straight-tuck-end cartons, open-top cartons and sleeves. It is unsigned: Windows SmartScreen may ask for confirmation.
 
-## From artwork to proof
+## Workflow: load, inspect, export
 
-1. Choose the construction before sizing the carton. Switching to a sleeve hides the lid and base without deleting their artwork.
-2. Choose **Templates**, type a brand and product in Arabic or Latin script, then apply. Select a face and open **Edit template layers** to adjust the text, palette or a movable circle/square badge. **Apply face** commits the draft; use **Save As** to keep the original project.
-3. Choose **Coverage**: separate faces, front + right, a continuous side band around all four vertical faces, or a six-face net. MockupCraft shows the required artwork-sheet dimensions. For a six-face net, use artwork shaped like the flat layout—transparent PNG corners outside the panels work well. The row order is **left → front → right → back**, with the lid above the front and the base below it. The six-face mode covers outer faces only; dust and glue flaps are not artwork surfaces yet.
-4. Drag artwork directly on the carton or flat view. Use corner handles for uniform scale and the top handle for rotation; Ctrl/Shift + scroll provide the same adjustments. Empty canvas space still orbits the camera.
-5. Use **Centre and fill bleed** for a full-bleed image. It may crop the image. The flat view marks risky edges red and the safe area teal. **Edge distances** reports signed millimetres; negative values extend past trim. These checks measure the image rectangle, not transparent pixels or individual logos.
-6. Use **Import diecut PDF/SVG/DXF** to overlay an existing cutting layout as a scalable visual reference. For common glue-left reverse-tuck layouts, choose **Apply artwork sheet…** to detect a flattened artwork sheet and warp its four body panels onto the physical panel sizes. See the guided workflow tutorial before relying on it.
-7. Under **Printer profile**, save or load a named JSON file containing board, finish, thickness, margins, flap settings and a signed crease correction in millimetres per body panel. A +0.25 mm correction adds 1 mm across four panels without changing the product mockup. Use only values approved by your printer.
-8. Use **Export review pack…** to freeze the active variant, preflight it, and save a verified client or printer ZIP. **Export artwork SVG** saves the template source with live text and a vector badge over a raster background, before placement and lighting. Install Montserrat and Noto Sans Arabic for editing. The standalone **Print file** command still exports separate native tooling geometry.
+### 1. Load and shape the carton
+
+- Choose the construction before sizing the carton. Switching to a sleeve hides the lid and base without deleting their artwork.
+- Enter width, depth and height in millimetres. Drag for quick resizing or type exact values into the dimension fields. Use the visible carton presets as starting points, or enable **Lock proportions** to scale all three dimensions together.
+- Open a template, type a brand and product in Arabic or Latin script, then apply it to one face or the coordinated carton. Select a face and open **Edit template layers** to adjust text, palette or a movable badge. **Apply face** commits the draft; use **Save As** to keep the original project.
+- Import a PDF, SVG or DXF diecut as a scalable visual reference. For common glue-left reverse-tuck layouts, **Apply artwork sheet…** can detect a flattened artwork sheet and warp its four body panels onto the physical panel sizes. Read the guided workflow tutorial before relying on this for production.
+
+### 2. Inspect and refine
+
+- Choose **Coverage**: separate faces, front + right, a continuous side band around all four vertical faces, or a six-face net. MockupCraft shows the required artwork-sheet dimensions. For a six-face net, use artwork shaped like the flat layout—transparent PNG corners outside the panels work well. The row order is **left → front → right → back**, with the lid above the front and the base below it. Six-face mode covers outer faces only; dust and glue flaps are not artwork surfaces yet.
+- Drag artwork directly on the carton or flat view. Use corner handles for uniform scale and the top handle for rotation; Ctrl/Shift + scroll provide the same adjustments. Empty canvas space still orbits the camera.
+- Use one-click front, right, back, left, lid and base views. Check the flat net beside the 3D preview instead of guessing what happens on hidden faces.
+- Use **Centre and fill bleed** for a full-bleed image. It may crop the image. The flat view marks risky edges red and the safe area teal. **Edge distances** reports signed millimetres; negative values extend past trim. These checks measure the image rectangle, not transparent pixels or individual logos.
+- Under **Printer profile**, save or load a named JSON file containing board, finish, thickness, margins, flap settings and a signed crease correction in millimetres per body panel. A +0.25 mm correction adds 1 mm across four panels without changing the product mockup. Use only values approved by your printer.
+
+### 3. Export the result
+
+- Use **Export review pack…** to freeze the active variant, preflight it, and save a verified client or printer ZIP. The printer pack can include proof images, a 1:1 artwork proof, production/preflight reports, native tooling when eligible, a manifest and checksums.
+- Use **Export PNG** for presentation images, **Export artwork SVG** for the editable template source, or the standalone **Print file** commands for native SVG, DXF, tiled PDF and blank STL output. Install Montserrat and Noto Sans Arabic before editing exported template SVG text.
+- Keep the original project. Client visual approval is not printer approval, and a review pack is not authorization to manufacture.
 
 > [!IMPORTANT]
 > Main reads v1-v3 projects and writes v3 projects. Earlier builds cannot open v3. Built-in templates now save their settings and regenerate on open; imported PNG/JPEG artwork remains embedded. Older flattened artwork stays flat.
@@ -48,7 +64,7 @@ The current Windows download supports straight-tuck-end cartons, open-top carton
 
 | Area | Current capabilities |
 |---|---|
-| Carton mockups | Width/depth/height controls, interactive 3D orbit, one-click front/right/back/left/lid/base camera views, zoom, contact shadows, transparent or coloured backgrounds |
+| Carton mockups | Exact width/depth/height entry, visible size presets, optional proportional resizing, interactive 3D orbit, one-click front/right/back/left/lid/base camera views, zoom, contact shadows, transparent or coloured backgrounds |
 | Artwork | PNG/JPEG placement, drag and drop onto faces, direct on-carton move/scale/rotation handles, numeric fit/align controls, separate-face/front-right/side-band/six-face-net coverage modes |
 | Template studio | Eight curated offline packaging templates, carton size presets, brand/product text, selected-face or coordinated-carton application |
 | Materials | SBS whiteboard, natural kraft, recycled greyboard, premium black board and microflute kraft presets with visual and production defaults |
